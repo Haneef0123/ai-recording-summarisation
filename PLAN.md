@@ -1,0 +1,95 @@
+# Huddle Helper: plan
+
+A small Mac app that helps you follow your lead's fast speech on Slack huddles about ui-pro-web-3.
+It shows live captions, explains what he just said using the repo, and writes a summary when the call ends.
+
+Decided in the interview on 2026-11-17. Change a decision here first, then in the code.
+
+## Decisions
+
+| Area | Decision |
+|---|---|
+| Features | Live captions, an **Explain** button, and an end-of-call summary. No replay, no auto-start. |
+| Audio | **Them** = everything the Mac plays (the copy of the sound going to your AirPods). **Me** = the AirPods mic. You keep hearing the call as normal. |
+| Start/stop | Manual: a button plus a global shortcut. |
+| Window | A small floating panel that stays on top of other windows. |
+| Explain | Claude gets the whole call so far and explains the latest part, or answers a question you type. It reads ui-pro-web-3 read-only (Read/Grep/Glob). |
+| Jargon | Captions stay raw. Claude fixes misheard repo terms when it explains or summarises. |
+| Claude | Your subscription through the `claude -p` CLI, model **Sonnet**. No API key. |
+| Summary | What was discussed, your action items, repo files/features mentioned, open questions. |
+| Saving | One markdown file per call in `~/Documents/huddle-notes/`, named `YYYY-MM-DD HHmmss.md` (IST start time): IST times, transcript, explanations, summary. Audio is never written to disk. |
+| Stack | A native Swift (SwiftUI) package. Local whisper.cpp (`/opt/homebrew/bin/whisper-server`, 1.9.5) with this app's own copy of `ggml-large-v3-turbo-q5_0.bin`. |
+| Location | `~/Documents/work_folder/huddle-helper`, in its own git repo. No link to ui-pro-web-3 or project-brain. |
+| Consent | No reminder in the app. |
+
+Assumptions:
+- Everyone else in the huddle is labelled **Them**, because their voices all arrive mixed in Slack's output.
+- Claude reads ui-pro-web-3 as it is on disk, on whatever branch you have checked out.
+- Speech is transcribed on the Mac. Only the transcript text goes to Claude.
+
+## How it works
+
+```
+Mac output (global Core Audio process tap) ──┐
+                                             ├─ 16 kHz mono ─ chunker (pause or 6 s) ─ whisper-server ─ transcript lines
+AirPods mic (AVAudioEngine input) ───────────┘                                                         │
+                                                                                                     panel captions
+Explain ────────── full transcript + optional question ── claude -p (Sonnet, cwd = ui-pro-web-3) ── answer in panel
+Stop ── full transcript + explanations ── claude -p (summary) ── ~/Documents/huddle-notes/YYYY-MM-DD HHmmss.md
+```
+
+- **System audio:** a Core Audio *process tap* (`CATapDescription` global tap, macOS 14.2+) in an aggregate device. It needs no virtual driver like BlackHole. Permission comes from `NSAudioCaptureUsageDescription`.
+- **Mic:** the `AVAudioEngine` input node. It shares the AirPods mic with Slack.
+- **Chunker:** one per source. A chunk is cut at a 600 ms pause or at 6 s, whichever comes first. Silent chunks are dropped before whisper, which stops whisper from inventing "Thank you." on silence. Lines are ordered by the time each chunk started.
+- **whisper-server:** the app starts it as a child process on `127.0.0.1:8179`, stops it when the app quits, and posts each chunk as a WAV file to `/inference`.
+- **Claude call:**
+  ```
+  claude -p --model sonnet --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config \
+         --no-session-persistence --output-format text --append-system-prompt <role prompt>
+  ```
+  It runs with the working directory set to ui-pro-web-3, so it reads the repo's CLAUDE.md for context. `--setting-sources ""` skips the repo's hooks. Otherwise the ui-pro-web-3 Stop hook runs `npm run typecheck` (up to 120 s) after every answer.
+
+## Files
+
+```
+huddle-helper/
+  Package.swift
+  Sources/HuddleHelper/
+    App.swift          SwiftUI app, floating NSPanel, global shortcuts (Carbon RegisterEventHotKey)
+    PanelView.swift    captions, Start/Stop, question box, Explain button, answer
+    AudioCapture.swift process tap + mic → 16 kHz mono buffers per source
+    Chunker.swift      pause/6 s cutting, silence drop, WAV encoding
+    Whisper.swift      start whisper-server, POST chunk, parse text
+    Session.swift      transcript lines (time, speaker, text), explanations, ordering
+    Claude.swift       run claude -p with the prompt over stdin, return text
+    Notes.swift        summary prompt + markdown file writer
+  Tests/HuddleHelperTests/
+    ChunkerTests.swift  cut on pause, cut at 6 s, drop silence
+    NotesTests.swift    markdown layout, IST times
+  Resources/Info.plist  usage strings for system audio + mic
+  build.sh              swift build -c release → HuddleHelper.app, ad-hoc codesign, copy to /Applications
+  models/               whisper model (git-ignored)
+```
+
+Shortcuts: ⌃⌥S toggles Start/Stop, ⌃⌥E runs Explain. Both can be changed in `App.swift`.
+
+## Build order (each step checked before the next)
+
+0. **Risk spike: can the app capture a real huddle?** Write a 60-line script that taps the global output for 10 s during a real Slack huddle with AirPods in call mode, saves a WAV and runs `whisper-cli` on it.
+   *Pass:* his words appear in the text. *Fail:* stop and re-plan (fallback: tap only the Slack processes).
+1. **Scaffold:** set up `Package.swift`, `Info.plist`, `build.sh`, `.gitignore`, then `git init` and copy the model in. *Check:* the app launches and macOS asks for System Audio Recording and Microphone access.
+2. **Audio → text:** wire `AudioCapture` + `Chunker` + `Whisper` and print transcript lines to the console. *Check:* `say` played through the speakers comes out as Them and your voice as Me, within about 1 s of each chunk ending. `swift test` passes.
+3. **Panel:** build the floating panel with live captions, Start/Stop and the shortcuts. *Check:* the panel stays on top of VS Code and Slack, and the shortcuts work while another app has focus.
+4. **Explain:** connect `Claude.swift` to the button and the question box. *Check:* the answer names real ui-pro-web-3 files, no typecheck hook runs, and a typical answer takes 10–20 s.
+5. **Summary + notes:** on Stop, run the summary and write the markdown file. *Check:* the file has all four summary sections and the full transcript, and nothing audio-related is written to disk.
+6. **End-to-end:** run one real huddle with your lead. Note how long captions lag, how good the explanations are, and how much plan usage it takes.
+
+## Left out on purpose
+
+These are not in v1: replay at slower speed, a jargon word list for whisper, auto-detecting huddles, telling remote speakers apart, saving audio, a consent reminder, streaming Claude's answer word by word, settings UI.
+
+## Risks
+
+- **AirPods in call mode:** when Slack opens the AirPods mic, Bluetooth switches to a low-quality call profile. Captions may be less accurate. Step 0 checks this.
+- **Usage:** every Explain sends the whole call so far. A 1-hour call is about 13k tokens plus repo reads, so heavy use on long calls eats into your plan's limits.
+- **Shared output:** music or videos playing during the call end up in the transcript as **Them**.

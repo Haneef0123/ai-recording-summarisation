@@ -1,0 +1,139 @@
+# Huddle Helper
+
+A small Mac app that helps you follow a fast-talking colleague on a Slack huddle (or any call). It sits in a floating panel, shows **live captions** of the call, **explains** what was just said in plain English using your code repo for context, and writes a **summary** when the call ends.
+
+Everything runs on your Mac. Speech is turned into text locally; only the text goes to Claude, through your own Claude subscription.
+
+## What it does
+
+- **Live captions.** It listens to the sound your Mac plays (the other person, shown as `Them`) and to your microphone (`Me`) and shows a rolling transcript.
+- **Explain.** Press the **Explain** button (or ⌃⌥E). Claude reads the whole call so far and explains the latest part in a few plain-English bullets. You can type a question first, for example "which file handles the replay start time?", and it answers that instead. It can look through your repo, read-only, and it fixes misheard technical words.
+- **Summary and notes.** When you press Stop, Claude writes a summary (what was discussed, your action items, repo files mentioned, open questions). It is saved with the full transcript as a markdown file in `~/Documents/huddle-notes/`, named `YYYY-MM-DD HHmmss.md` (IST).
+- **Upstox look.** The panel uses the Upstox design system's colours, Inter font and button styles, in light and dark mode.
+
+Audio is never saved to disk. It is kept in memory only long enough to transcribe it.
+
+## Requirements
+
+| Needed | Why |
+|---|---|
+| macOS 14.2 or newer | system-audio capture uses the Core Audio process tap, added in 14.2 |
+| Xcode (or the Swift 5.9+ toolchain) | to build the app |
+| [Homebrew](https://brew.sh) `whisper-cpp` | local speech-to-text, runs as a background server on port 8179 |
+| The whisper model file | `ggml-large-v3-turbo-q5_0.bin`, about 574 MB |
+| [Claude Code](https://claude.com/claude-code) CLI, logged in | answers Explain and writes the summary, using your subscription |
+| The [Inter](https://rsms.me/inter/) font | the panel's typeface (falls back to the system font if missing) |
+
+## Setup
+
+1. **Install whisper.cpp**
+
+   ```bash
+   brew install whisper-cpp
+   ```
+
+   The app expects `/opt/homebrew/bin/whisper-server` (the default Homebrew path on Apple Silicon).
+
+2. **Download the model into the repo's `models/` folder**
+
+   ```bash
+   mkdir -p models
+   curl -L -o models/ggml-large-v3-turbo-q5_0.bin \
+     https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+   ```
+
+3. **Install and log in to the Claude Code CLI**, then check that `claude -p "hi"` works in a terminal. The app calls it as `~/.local/bin/claude`.
+
+4. **Build and install**
+
+   ```bash
+   ./build.sh
+   ```
+
+   This builds a release binary, signs it ad hoc, and copies **HuddleHelper.app** to `/Applications`.
+
+5. **Open it** from Applications, Launchpad or Spotlight. The first time, macOS asks for **System Audio Recording** and **Microphone** access. Allow both. If you missed a prompt, turn them on in System Settings → Privacy & Security.
+
+## Using it on a call
+
+1. Join the huddle. Wearing headphones (AirPods work well) keeps your microphone from re-hearing the other person.
+2. Press **Start** or **⌃⌥S**. A red **LIVE** tag appears and captions start after a few seconds while the model loads.
+3. When you lose the thread, press **Explain** or **⌃⌥E**. Type a question first if you want a specific answer. It takes about 10–20 seconds.
+4. When the call ends, press **Stop** or **⌃⌥S** again. After about 20 seconds a link to the saved notes appears.
+
+Closing the panel quits the app. If you quit during a call, it stops listening and still saves the notes.
+
+| Shortcut | Action |
+|---|---|
+| ⌃⌥S | Start or stop listening |
+| ⌃⌥E | Explain |
+
+## Configuration
+
+There are no settings screens. A few values are fixed in the code on purpose, to keep it small. If you set this up on another Mac or move the folders, change these:
+
+| Value | Where |
+|---|---|
+| Whisper model path (`~/Documents/work_folder/huddle-helper/models/…`) | `Sources/HuddleHelper/Whisper.swift` |
+| Claude binary path and the repo Claude reads (`ui-pro-web-3`) | `Sources/HuddleHelper/Claude.swift` |
+| Claude model (`sonnet`) and the explain and summary prompts | `Sources/HuddleHelper/Claude.swift` |
+| Notes folder (`~/Documents/huddle-notes`) | `Sources/HuddleHelper/Notes.swift` |
+| Colours, fonts, buttons | `Sources/HuddleHelper/Theme.swift` |
+
+Claude runs inside the repo folder with only the Read, Grep and Glob tools. It cannot edit anything. The repo's own Claude settings and hooks are skipped (`--setting-sources ""`), so nothing like a typecheck runs after an answer.
+
+## Development
+
+```bash
+swift build          # debug build
+swift test           # unit tests (chunking, WAV encoding, notes format)
+./build.sh           # release build, install to /Applications
+```
+
+**Headless mode** runs the whole pipeline without a window, for testing. It prints transcript lines, one Explain answer, the notes path, then exits:
+
+```bash
+open /Applications/HuddleHelper.app --stdout out.log --stderr err.log \
+  --args --headless 20 --question "which file handles this?"
+```
+
+Use `--transcript-file call.txt` (lines like `Them: …` and `Me: …`) to skip audio and test Explain and the summary on a fixed conversation.
+
+**Snapshot test.** Setting `HH_SNAPSHOT_DIR` renders the panel to PNG files, in light and dark and in four states, so the UI can be checked without screen recording:
+
+```bash
+HH_SNAPSHOT_DIR=/tmp/shots swift test --filter PanelSnapshotTests
+```
+
+## Project layout
+
+```
+Sources/HuddleHelper/
+  App.swift          window, global shortcuts, headless mode
+  PanelView.swift    the panel UI
+  Theme.swift        Upstox design tokens, button and input styles
+  AudioCapture.swift system-output tap (Them) and microphone (Me)
+  Chunker.swift      cuts audio into speech chunks, encodes WAV
+  Whisper.swift      runs whisper-server, sends it audio
+  Session.swift      transcript, Explain, summary flow
+  Claude.swift       runs the claude CLI
+  Notes.swift        builds and saves the markdown notes
+Tests/HuddleHelperTests/
+PLAN.md              the agreed design and decisions
+build.sh             build, sign, install
+```
+
+## Known limits
+
+- Everyone on the other end is labelled **Them**. Their voices arrive mixed in one stream.
+- The microphone can pick up people talking near you, and it can re-hear the call if you use speakers instead of headphones.
+- Captions are the raw output of the speech model, so technical words are often misheard (for example "scrip" as "script"). Explain and the summary correct them; the live captions do not.
+- Capture is tied to the output device chosen when you press Start. If you switch headphones mid-call, stop and start again.
+- Claude reads the repo as it is on disk, on whatever branch is checked out.
+- Long calls send the whole transcript with every Explain, which uses more of your Claude plan's limits.
+
+## Privacy
+
+- Speech to text runs locally with whisper.cpp. No audio leaves your Mac and none is stored.
+- The transcript text is sent to Claude through your own subscription when you press Explain or Stop.
+- Tell the people on the call if you transcribe them. Some workplaces require it.

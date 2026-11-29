@@ -1,0 +1,4 @@
+.build/
+models/
+*.app
+.DS_Store
