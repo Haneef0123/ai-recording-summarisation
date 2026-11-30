@@ -11,8 +11,8 @@ Decided in the interview on 2026-11-17. Change a decision here first, then in th
 |---|---|
 | Features | Live captions, an **Explain** button, and an end-of-call summary. No replay, no auto-start. |
 | Audio | **Them** = everything the Mac plays (the copy of the sound going to your AirPods). **Me** = the AirPods mic. You keep hearing the call as normal. |
-| Start/stop | Manual: a button plus a global shortcut. |
-| Window | A small floating panel that stays on top of other windows. |
+| Start/stop | Manual: a menu bar item, a panel button, and a global shortcut. |
+| Window | A menu bar app (no Dock icon, no window at launch). Its menu opens a small floating panel that stays on top of other windows; closing the panel only hides it, and Quit is in the menu. |
 | Explain | Claude gets the whole call so far and explains the latest part, or answers a question you type. It reads ui-pro-web-3 read-only (Read/Grep/Glob). |
 | Jargon | Captions stay raw. Claude fixes misheard repo terms when it explains or summarises. |
 | Claude | Your subscription through the `claude -p` CLI, model **Sonnet**. No API key. |

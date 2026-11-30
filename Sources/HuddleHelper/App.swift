@@ -54,15 +54,19 @@ enum Main {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let session = Session()
     private var panel: NSPanel!
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let toggleItem = NSMenuItem(title: "", action: #selector(toggle), keyEquivalent: "s")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)  // menu bar only, no Dock icon
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 520),
                         styleMask: [.titled, .closable, .resizable, .nonactivatingPanel, .utilityWindow],
                         backing: .buffered, defer: false)
         panel.title = "Huddle Helper"
+        panel.isReleasedWhenClosed = false  // closing only hides it
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
@@ -71,7 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.contentView = NSHostingView(rootView: PanelView(session: session))
         panel.backgroundColor = Theme.panelBackground
         panel.center()
-        panel.orderFrontRegardless()  // shown without taking focus from the app in front
+        setUpMenu()
+        track()
 
         // Ctrl+Option+S toggles Start/Stop, Ctrl+Option+E runs Explain
         hotKeyHandler = { id in Task { @MainActor in
@@ -89,6 +94,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }, 1, &spec, nil, nil)
     }
 
+    private func setUpMenu() {
+        toggleItem.keyEquivalentModifierMask = [.control, .option]  // hint only, the real shortcut is the Carbon one
+        let open = NSMenuItem(title: "Open Huddle Helper", action: #selector(openPanel), keyEquivalent: "")
+        let quit = NSMenuItem(title: "Quit Huddle Helper", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let menu = NSMenu()
+        for item in [toggleItem, open] { item.target = self; menu.addItem(item) }
+        menu.addItem(.separator())
+        quit.target = NSApp
+        menu.addItem(quit)
+        menu.delegate = self
+        statusItem.menu = menu
+    }
+
+    @objc private func toggle() { Task { await session.toggle() } }
+
+    @objc private func openPanel() {
+        NSApp.activate(ignoringOtherApps: true)  // so the question field can take keyboard input
+        panel.orderFrontRegardless()
+        panel.makeKey()
+    }
+
+    // Re-arms itself on every change of session.running, so the icon and menu title never need polling.
+    private func track() {
+        withObservationTracking { refresh() } onChange: { Task { @MainActor in self.track() } }
+    }
+
+    private func refresh() {
+        let on = session.running
+        toggleItem.title = on ? "Stop Listening" : "Start Listening"
+        let label = on ? "Huddle Helper is listening" : "Huddle Helper is idle"
+        // template symbols follow the menu bar's light/dark tint, so "listening" is only a filled shape, no colour
+        statusItem.button?.image = NSImage(systemSymbolName: on ? "waveform.circle.fill" : "waveform",
+                                           accessibilityDescription: label)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { refresh() }
+
     private func register(_ key: Int, id: UInt32) {
         var ref: EventHotKeyRef?
         RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey),
@@ -96,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             GetApplicationEventTarget(), 0, &ref)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     // Quitting mid-call stops the capture, kills whisper-server and still writes the notes.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

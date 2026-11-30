@@ -1,6 +1,6 @@
 # Huddle Helper
 
-A small Mac app that helps you follow a fast-talking colleague on a Slack huddle (or any call). It sits in a floating panel, shows **live captions** of the call, **explains** what was just said in plain English using your code repo for context, and writes a **summary** when the call ends.
+A small Mac app that helps you follow a fast-talking colleague on a Slack huddle (or any call). It lives in the menu bar (no Dock icon) and opens a floating panel that shows **live captions** of the call, **explains** what was just said in plain English using your code repo for context, and writes a **summary** when the call ends.
 
 Everything runs on your Mac. Speech is turned into text locally; only the text goes to Claude, through your own Claude subscription.
 
@@ -52,16 +52,16 @@ Audio is never saved to disk. It is kept in memory only long enough to transcrib
 
    This builds a release binary, signs it ad hoc, and copies **HuddleHelper.app** to `/Applications`.
 
-5. **Open it** from Applications, Launchpad or Spotlight. The first time, macOS asks for **System Audio Recording** and **Microphone** access. Allow both. If you missed a prompt, turn them on in System Settings → Privacy & Security.
+5. **Open it** from Applications, Launchpad or Spotlight. It starts as a waveform icon in the menu bar and shows no window; choose **Open Huddle Helper** from that menu to see the panel. The first time you start listening, macOS asks for **System Audio Recording** and **Microphone** access. Allow both. If you missed a prompt, turn them on in System Settings → Privacy & Security.
 
 ## Using it on a call
 
 1. Join the huddle. Wearing headphones (AirPods work well) keeps your microphone from re-hearing the other person.
-2. Press **Start** or **⌃⌥S**. A red **LIVE** tag appears and captions start after a few seconds while the model loads.
+2. Choose **Start Listening** from the menu bar icon, or press **⌃⌥S**. The icon changes to a filled circle (no colour, so it stays subtle) and captions start after a few seconds while the model loads. Choose **Open Huddle Helper** to see them.
 3. When you lose the thread, press **Explain** or **⌃⌥E**. Type a question first if you want a specific answer. It takes about 10–20 seconds.
-4. When the call ends, press **Stop** or **⌃⌥S** again. After about 20 seconds a link to the saved notes appears.
+4. When the call ends, choose **Stop Listening** or press **⌃⌥S** again. After about 20 seconds a link to the saved notes appears in the panel.
 
-Closing the panel quits the app. If you quit during a call, it stops listening and still saves the notes.
+Closing the panel only hides it; listening continues and both shortcuts keep working. **Quit Huddle Helper** in the menu bar menu quits the app. If you quit during a call, it stops listening and still saves the notes.
 
 | Shortcut | Action |
 |---|---|
@@ -109,7 +109,7 @@ HH_SNAPSHOT_DIR=/tmp/shots swift test --filter PanelSnapshotTests
 
 ```
 Sources/HuddleHelper/
-  App.swift          window, global shortcuts, headless mode
+  App.swift          menu bar item, panel, global shortcuts, headless mode
   PanelView.swift    the panel UI
   Theme.swift        Upstox design tokens, button and input styles
   AudioCapture.swift system-output tap (Them) and microphone (Me)
