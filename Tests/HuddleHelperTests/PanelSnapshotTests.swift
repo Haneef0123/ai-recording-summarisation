@@ -59,24 +59,53 @@ final class PanelSnapshotTests: XCTestCase {
         let repo = try session(); repo.mode = .repo
         repo.cards = [card("What is the LTP?", text: "- The LTP streams from the websocket.\n- See src/core/services/LiveData/index.ts.")]
         let alarm = try session(hide: false); alarm.cards = [now]; alarm.notice = "Claude was slow, so this answer took the longer route."
+        let coding = try session()
+        coding.cards = earlier + [card("Write a debounce function.", text: """
+            **Code**
+            ```javascript
+            function debounce(fn, delay = 300) {
+              let timer;
+              const debounced = (...args) => {
+                clearTimeout(timer);
+                timer = setTimeout(() => fn.apply(this, args), delay);
+              };
+              debounced.cancel = () => clearTimeout(timer);
+              return debounced;
+            }
+            ```
+
+            **Say it**
+            I keep the timer in a closure. Every call clears the old timer and starts a new one, so the function runs once typing stops. I also return a cancel method so a React component can clear it on unmount.
+            """)]
         let failed = try session(); failed.cards = [card("Explain closures.", text: "Claude failed: not logged in", seconds: nil)]
 
         let states: [(String, Session)] = [("idle", idle), ("hearing", listening), ("answered", answered),
                                            ("thinking", thinking), ("new-waiting", newer), ("repo", repo),
-                                           ("alarm-and-notice", alarm), ("failed", failed)]
+                                           ("alarm-and-notice", alarm), ("failed", failed), ("code", coding)]
         for (name, session) in states {
             try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png")
             try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png")
         }
+        // the thin strip it shrinks to when idle: listening with earlier answers, and with the share alarm
+        let strip = try session(); strip.cards = earlier + [now]; strip.collapse()
+        let stripAlarm = try session(hide: false); stripAlarm.collapse()
+        for (name, session) in [("strip", strip), ("strip-alarm", stripAlarm)] {
+            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 44)
+            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 44)
+        }
+        // the second sentence of the script is the current one
+        answered.setLine(1)
+        try render(answered, appearance: .darkAqua, to: "\(dir)/answered-line2-dark.png")
+        answered.setLine(0)
         // see-through and large text, dark
         answered.opacity = 0.6; answered.textScale = 1.3
         try render(answered, appearance: .darkAqua, to: "\(dir)/answered-dark-see-through-large.png")
     }
 
     @MainActor
-    private func render(_ session: Session, appearance: NSAppearance.Name, to path: String) throws {
+    private func render(_ session: Session, appearance: NSAppearance.Name, to path: String, height: CGFloat = 340) throws {
         let view = NSHostingView(rootView: PanelView(session: session))
-        view.frame = NSRect(x: 0, y: 0, width: 1000, height: 340)
+        view.frame = NSRect(x: 0, y: 0, width: 1000, height: height)
         view.appearance = NSAppearance(named: appearance)
 
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)

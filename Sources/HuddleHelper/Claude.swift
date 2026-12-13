@@ -40,7 +40,12 @@ enum Claude {
     static let fast = """
         Reply in exactly two parts, with no preamble. First "**Key points**": 3 to 5 bullets of at most 8 \
         words each. Then "**Say it**": a 20 to 40 second answer in the first person, as 3 to 5 short spoken \
-        sentences that start with a direct one-sentence answer, with no code and no lists.
+        sentences that start with a direct one-sentence answer, with no code and no lists. Exception: only if \
+        the interviewer asks you to write, implement, fix or solve something in code (for example "write a \
+        debounce function"), replace "**Key points**" with "**Code**": one fenced ```javascript block with a \
+        complete, working solution (no placeholders or TODOs, comments only where they help), and keep \
+        "**Say it**" to 3 to 5 short spoken sentences that walk through the approach and its main trade-off, \
+        with no code in it. For every other question, never include code.
         """
 
     static let interviewSummary = """
@@ -58,7 +63,7 @@ enum Claude {
     @MainActor static func interviewChat() -> ClaudeChat {
         ClaudeChat(executable: binary,
                    arguments: ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                               "--model", "haiku", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+                               "--model", "sonnet", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
                                "--no-session-persistence", "--system-prompt", "\(interviewRole)\n\n\(fast)"],
                    cwd: NSTemporaryDirectory(), environment: quietEnvironment)
     }

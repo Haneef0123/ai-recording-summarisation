@@ -8,25 +8,47 @@ struct PanelView: View {
     @FocusState private var askFocused: Bool
     @State private var showTranscript = false
     @State private var showSettings = false
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var lineCount: Int { session.shown?.parts.script.count ?? 0 }
+    /// The soft tinted layer under the key points and under the whole script.
+    private var layer: some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.backgroundSubtle.opacity(session.opacity))
+    }
+    private var hairline: some View { Rectangle().fill(Theme.strokeSecondary).frame(height: 1) }
 
     private func inter(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         Font.custom("Inter", size: size * session.textScale).weight(weight)
     }
 
+    /// The pointer on the open bar, an open popover or a focused Ask field keeps it from collapsing.
+    private var holdOpen: Bool { !session.collapsed && (hovering || showSettings || showTranscript || askFocused) }
+
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            banners
-            questionLine
-            readingArea
-            bottomBar
+        Group {
+            if session.collapsed {
+                topBar(compact: true)
+            } else {
+                VStack(spacing: 0) {
+                    topBar(compact: false)
+                    banners
+                    questionLine
+                    readingArea
+                    bottomBar
+                }
+            }
         }
-        .frame(minWidth: 720, maxWidth: .infinity, minHeight: 240, maxHeight: .infinity, alignment: .top)
+        .frame(minWidth: 720, maxWidth: .infinity, minHeight: session.collapsed ? 0 : 240, maxHeight: .infinity, alignment: .top)
         .background(Theme.backgroundDefault.opacity(session.opacity))
+        .onHover { hovering = $0 }
+        .onChange(of: holdOpen) { _, hold in session.holdOpen = hold }
         .focusable()  // click the panel once and these keys work; the global shortcuts do not need that
         .focusEffectDisabled()
         .onKeyPress(.leftArrow) { guard !askFocused else { return .ignored }; session.step(1); return .handled }
         .onKeyPress(.rightArrow) { guard !askFocused else { return .ignored }; session.step(-1); return .handled }
+        .onKeyPress(.downArrow) { guard !askFocused else { return .ignored }; session.stepLine(1, of: lineCount); return .handled }
+        .onKeyPress(.upArrow) { guard !askFocused else { return .ignored }; session.stepLine(-1, of: lineCount); return .handled }
         .onKeyPress(characters: CharacterSet(charactersIn: "123456789")) { press in
             guard !askFocused, let n = Int(press.characters) else { return .ignored }
             let newestFirst = Array(session.cards.reversed())
@@ -34,12 +56,13 @@ struct PanelView: View {
             session.select(newestFirst[n - 1].id)
             return .handled
         }
-        .onKeyPress(characters: CharacterSet(charactersIn: "npchNPCH")) { press in
+        .onKeyPress(characters: CharacterSet(charactersIn: "npchkNPCHK")) { press in
             guard !askFocused else { return .ignored }
             switch press.characters.lowercased() {
             case "n": session.jumpToLatest()
             case "p": session.togglePin()
             case "c": copyScript()
+            case "k": copyCode()
             default: session.hideFromShare.toggle()
             }
             return .handled
@@ -48,37 +71,54 @@ struct PanelView: View {
 
     // MARK: Top bar
 
-    private var topBar: some View {
+    /// The full top bar, or the thin strip the bar shrinks to when idle (`compact`).
+    private func topBar(compact: Bool) -> some View {
         HStack(spacing: 8) {
             if session.running {
                 tag(session.muted ? "MIC MUTED" : "LIVE", session.muted ? Theme.textSecondary : Theme.tagLive)
             }
             if session.hideFromShare { tag("HIDDEN", Theme.tagOk, icon: "eye.slash") }
-            ticker.frame(maxWidth: .infinity, alignment: .leading)
-            Button { session.bumpText(-0.1) } label: { Text("A−").font(inter(12, .semibold)) }
-                .buttonStyle(.plain).help("Smaller text")
-            Button { session.bumpText(0.1) } label: { Text("A+").font(inter(12, .semibold)) }
-                .buttonStyle(.plain).help("Larger text")
+            else if compact { tag("VISIBLE TO SHARE", Theme.tagLive, icon: "eye") }  // the red banner is not in the strip
+            if compact { stripStatus.frame(maxWidth: .infinity, alignment: .leading) }
+            else { ticker.frame(maxWidth: .infinity, alignment: .leading) }
+            if !compact {
+                HStack(spacing: 10) {
+                    Button { session.bumpText(-0.1) } label: { Text("A−").font(inter(12, .semibold)) }
+                        .buttonStyle(.plain).help("Smaller text")
+                    Button { session.bumpText(0.1) } label: { Text("A+").font(inter(12, .semibold)) }
+                        .buttonStyle(.plain).help("Larger text")
+                }
+                .padding(.horizontal, 8).frame(height: 26)
+                .background(Theme.controlFill).clipShape(Theme.radius6)
+                .overlay(Theme.radius6.stroke(Theme.controlStroke, lineWidth: 1))
+            }
             Circle().fill(healthColor).frame(width: 8, height: 8).help(healthHelp)
-            iconButton("text.alignleft", help: "Live transcript") { showTranscript.toggle() }
-                .popover(isPresented: $showTranscript) { transcript }
+            if !compact {
+                iconButton("text.alignleft", help: "Live transcript") { showTranscript.toggle() }
+                    .popover(isPresented: $showTranscript) { transcript }
+            }
             if session.running {
+                iconButton(compact ? "chevron.down" : "chevron.up",
+                           help: compact ? "Open the bar" : "Shrink to a strip; it opens again on his next question") {
+                    if compact { session.wake() } else { session.collapse() }
+                }
                 iconButton("mic.slash", help: "Mute your mic (\u{2325}Space)", active: session.muted) { session.toggleMute() }
-                Button("Stop") { Task { await session.toggle() } }.buttonStyle(Theme.SecondaryButtonStyle())
+                Button("Stop") { Task { await session.toggle() } }.buttonStyle(Theme.PrimaryButtonStyle())
             } else {
                 Button("Start") { Task { await session.toggle() } }.buttonStyle(Theme.PrimaryButtonStyle())
             }
         }
         .foregroundStyle(Theme.textSecondary)
         .padding(.leading, 30).padding(.trailing, 12).padding(.vertical, 6)  // room for the close button
-        .background(Theme.backgroundSubtle.opacity(session.opacity))
+        .background(Theme.barBackground.opacity(session.opacity))
+        .overlay(alignment: .bottom) { hairline }
     }
 
     @ViewBuilder private var ticker: some View {
         if session.summarizing {
             HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Writing summary…") }.font(inter(12))
         } else if !session.running, let url = session.notesURL {
-            Link(destination: url) { Text("Notes saved: \(url.lastPathComponent)").font(inter(12)).foregroundStyle(Theme.textLink) }
+            Link(destination: url) { Text("Notes saved: \(url.lastPathComponent)").font(inter(12)).underline().foregroundStyle(Theme.textLink) }
                 .buttonStyle(.plain)
         } else if let line = session.lines.last {
             HStack(spacing: 4) {
@@ -88,6 +128,14 @@ struct PanelView: View {
         } else {
             Text(session.running ? "Listening…" : "Press Start (\u{2303}\u{2325}S) to begin").font(inter(12))
         }
+    }
+
+    /// One line for the collapsed strip: that it is listening, and when the last answer was.
+    private var stripStatus: some View {
+        let text = session.cards.last.map {
+            "Listening \u{00B7} \(session.cards.count) answered \u{00B7} last at \(Notes.ist($0.time, "HH:mm"))"
+        } ?? "Listening for a question\u{2026}"
+        return Text(text).font(inter(12)).lineLimit(1)
     }
 
     private var healthColor: Color {
@@ -102,15 +150,24 @@ struct PanelView: View {
         return session.mode == .repo || session.chatReady ? "Claude and Whisper are ready" : "Claude is starting"
     }
 
-    private func tag(_ text: String, _ color: Color, icon: String? = nil) -> some View {
-        HStack(spacing: 3) {
-            if let icon { Image(systemName: icon).font(.system(size: 9, weight: .semibold)) }
-            Text(text)
+    @ViewBuilder private func tag(_ text: String, _ color: Color, icon: String? = nil) -> some View {
+        if scheme == .dark {  // no filled blocks on black: a coloured dot or icon beside the word
+            HStack(spacing: 5) {
+                if let icon { Image(systemName: icon).font(.system(size: 10, weight: .semibold)) }
+                else { Circle().fill(color).frame(width: 7, height: 7) }
+                Text(text)
+            }
+            .font(Theme.bodyXSSemiBold).foregroundStyle(icon == nil ? Theme.textPrimary : color)
+        } else {
+            HStack(spacing: 3) {
+                if let icon { Image(systemName: icon).font(.system(size: 9, weight: .semibold)) }
+                Text(text)
+            }
+            .font(Theme.body2XSSemiBold).foregroundStyle(Theme.onBrand)
+            .padding(.vertical, 2).padding(.horizontal, 6)
+            .background(color)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         }
-        .font(Theme.body2XSSemiBold).foregroundStyle(Theme.onBrand)
-        .padding(.vertical, 2).padding(.horizontal, 6)
-        .background(color)
-        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 
     private func iconButton(_ symbol: String, help: String, active: Bool = false,
@@ -118,10 +175,10 @@ struct PanelView: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13))
                 .frame(width: 28, height: 26)
-                .foregroundStyle(active ? Theme.onBrand : Theme.textSecondary)
-                .background(active ? Theme.textSecondary : Color.clear)
+                .foregroundStyle(active ? Theme.onSelected : Theme.textSecondary)
+                .background(active ? Theme.textSecondary : Theme.controlFill)
                 .clipShape(Theme.radius6)
-                .overlay(Theme.radius6.stroke(Theme.strokeTertiary, lineWidth: 1))
+                .overlay(Theme.radius6.stroke(active ? Theme.textSecondary : Theme.controlStroke, lineWidth: 1))
         }
         .buttonStyle(.plain).help(help)
     }
@@ -193,27 +250,51 @@ struct PanelView: View {
             thinking(card)
         } else {
             let parts = card.parts
-            if card.text.hasPrefix("Claude failed") || (parts.keyPoints.isEmpty && parts.script.isEmpty) {
+            if card.text.hasPrefix("Claude failed") || (parts.keyPoints.isEmpty && parts.script.isEmpty && parts.code == nil) {
                 message(card.text.isEmpty ? "No answer" : card.text)
             } else if parts.script.isEmpty {
                 // Repo mode: only bullets, so they get the middle column
                 HStack { Spacer(minLength: 0); bullets(parts.keyPoints, size: 16).frame(maxWidth: 640); Spacer(minLength: 0) }
             } else {
                 HStack(alignment: .top, spacing: 16) {
-                    keyPoints(parts.keyPoints).frame(width: 190, alignment: .topLeading)
-                    script(parts).frame(maxWidth: 560).frame(maxWidth: .infinity)  // centred between two equal columns
-                    meta(card, parts).frame(width: 190, alignment: .topTrailing)
+                    if let code = parts.code {  // a coding question: the solution takes the key points' place
+                        codeCard(code).frame(minWidth: 280, idealWidth: 400, maxWidth: 400)
+                            .frame(maxHeight: .infinity, alignment: .top).background(layer)
+                    } else {
+                        keyPoints(parts.keyPoints).padding(10).frame(width: 210, alignment: .topLeading)
+                            .frame(maxHeight: .infinity, alignment: .top).background(layer)
+                    }
+                    script(parts).padding(6).frame(maxHeight: .infinity, alignment: .top).background(layer)
+                        .frame(maxWidth: 560).frame(maxWidth: .infinity)  // centred between two equal columns
+                    meta(card, parts).frame(width: 170, alignment: .topTrailing)
                 }
             }
         }
+    }
+
+    private func codeCard(_ code: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Code \u{00B7} JavaScript").font(inter(11)).foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 0)
+                Button { copyCode() } label: { Label("Copy \u{00B7} K", systemImage: "doc.on.doc") }
+                    .buttonStyle(.plain).font(inter(11)).foregroundStyle(Theme.textSecondary)
+            }
+            ScrollView([.vertical, .horizontal]) {
+                Text(code).font(.system(size: 12 * session.textScale, design: .monospaced))
+                    .foregroundStyle(Theme.textPrimary).textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: true)
+            }
+        }
+        .padding(10)
     }
 
     private func keyPoints(_ points: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Key points").font(inter(11)).foregroundStyle(Theme.textSecondary)
             ForEach(Array(points.enumerated()), id: \.offset) { index, point in
-                Text("\(index + 1) \u{00B7} \(point)").font(inter(13)).foregroundStyle(Theme.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
+                (Text("\(index + 1) \u{00B7} ").foregroundStyle(Theme.textDim) + Text(point).foregroundStyle(Theme.textSecondary))
+                    .font(inter(13)).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -229,20 +310,30 @@ struct PanelView: View {
         }
     }
 
-    /// The narrow column to read from; the first sentence is bold and tinted so it is easy to start on.
+    /// The narrow column to read from. The sentence you are on is bold on a soft tint and the rest is dimmer;
+    /// the down and up arrow keys or a click move along it.
     private func script(_ parts: AnswerParts) -> some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(parts.script.enumerated()), id: \.offset) { index, sentence in
-                    Text(sentence)
-                        .font(inter(20, index == 0 ? .semibold : .regular)).foregroundStyle(Theme.textPrimary)
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(index == 0 ? Theme.highlight : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }.textSelection(.enabled)
+        let current = min(session.currentLine, max(parts.script.count - 1, 0))
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(parts.script.enumerated()), id: \.offset) { index, sentence in
+                        let on = index == current
+                        Text(sentence)
+                            .font(inter(on ? 20 : 17, on ? .semibold : .regular))
+                            .foregroundStyle(on ? Theme.textPrimary : Theme.textDim)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(on ? Theme.highlight : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture { session.setLine(index) }
+                            .id(index)
+                    }
+                }.textSelection(.enabled)
+            }
+            .onChange(of: current) { _, line in withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(line, anchor: .center) } }
         }
     }
 
@@ -280,6 +371,12 @@ struct PanelView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func copyCode() {
+        guard let code = session.shown?.parts.code else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+    }
+
     private func copyScript() {
         guard let parts = session.shown?.parts, !parts.script.isEmpty else { return }
         NSPasteboard.general.clearContents()
@@ -302,6 +399,11 @@ struct PanelView: View {
                         }
                     }
                 }
+                // fade the right edge so a chip that runs on under the Ask field does not look cut off
+                .mask(HStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 28)
+                })
             }
             TextField("", text: $session.question)
                 .textFieldStyle(Theme.TextFieldStyle(placeholder: "Ask\u{2026}", isEmpty: session.question.isEmpty,
@@ -310,13 +412,14 @@ struct PanelView: View {
                 .frame(width: 170)
                 .onSubmit { Task { await session.explain() } }
             Button("Explain") { Task { await session.explain() } }
-                .buttonStyle(Theme.PrimaryButtonStyle(isLoading: session.explaining))
+                .buttonStyle(Theme.SecondaryButtonStyle(isLoading: session.explaining))
                 .disabled(session.explaining)
             iconButton("gearshape", help: "Settings") { showSettings.toggle() }
                 .popover(isPresented: $showSettings) { settings }
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(Theme.backgroundSubtle.opacity(session.opacity))
+        .background(Theme.barBackground.opacity(session.opacity))
+        .overlay(alignment: .top) { hairline }
     }
 
     private func chip(_ index: Int, _ card: AnswerCard) -> some View {
@@ -324,13 +427,13 @@ struct PanelView: View {
         let question = card.question.count > 24 ? String(card.question.prefix(24)) + "\u{2026}" : card.question
         return Button { session.select(card.id) } label: {
             Text(index == 0 ? "1 \u{00B7} Now" : "\(index + 1) \u{00B7} \(question)")
-                .font(inter(12)).lineLimit(1)
-                .foregroundStyle(selected ? Theme.onBrand : Theme.textPrimary)
-                .padding(.vertical, 3).padding(.horizontal, 10)
-                .background(selected ? Theme.backgroundBrand : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(selected ? Theme.backgroundBrand : Theme.strokeTertiary, lineWidth: 1))
+                .font(inter(12, selected ? .semibold : .regular)).lineLimit(1)
+                .foregroundStyle(selected ? Theme.onSelected : Theme.textSecondary)
+                .padding(.vertical, 4).padding(.horizontal, 11)
+                .background(selected ? Theme.selectedFill : Theme.controlFill)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(selected ? Theme.selectedFill : Theme.controlStroke, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -344,6 +447,13 @@ struct PanelView: View {
             }.pickerStyle(.segmented)
             Toggle("Auto-answer", isOn: $session.autoAnswer)
             Toggle("Hide from share", isOn: $session.hideFromShare)
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Shrink to a strip when idle", isOn: $session.autoCollapse)
+                if session.autoCollapse {
+                    Text("After \(Int(session.collapseAfter)) s quiet, plus the time to read an answer").font(Theme.bodyXSRegular)
+                    Slider(value: $session.collapseAfter, in: 10...120, step: 5)
+                }
+            }
             Picker("Look", selection: $session.look) {
                 ForEach(Look.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented)
@@ -351,7 +461,7 @@ struct PanelView: View {
                 Text("See-through \u{00B7} \(Int((1 - session.opacity) * 100))%").font(Theme.bodyXSRegular)
                 Slider(value: $session.opacity, in: 0.4...1)
             }
-            Text("Keys when this panel is focused: \u{2190} \u{2192} browse, 1\u{2013}9 pick, N newest, P pin, C copy, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2325}Space mute mic.")
+            Text("Keys when this panel is focused: \u{2193} \u{2191} move along the script, \u{2190} \u{2192} browse answers, 1\u{2013}9 pick, N newest, P pin, C copy the script, K copy the code, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2325}Space mute mic.")
                 .font(Theme.bodyXSRegular).foregroundStyle(Theme.textSecondary)
         }
         .font(Theme.bodySRegular)

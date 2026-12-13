@@ -9,7 +9,7 @@ Everything runs on your Mac. Speech is turned into text locally; only the text g
 - **Live captions.** It listens to the sound your Mac plays (the other person, shown as `Them`) and to your microphone (`Me`) and shows a rolling transcript.
 - **Explain.** Press the **Explain** button (or ⌃⌥E). Claude reads the whole call so far and explains the latest part in a few plain-English bullets. You can type a question first, for example "which file handles the replay start time?", and it answers that instead. It can look through your repo, read-only, and it fixes misheard technical words.
 - **Summary and notes.** When you press Stop, Claude writes a summary (what was discussed, your action items, repo files mentioned, open questions). It is saved with the full transcript as a markdown file in `~/Documents/huddle-notes/`, named `YYYY-MM-DD HHmmss.md` (IST).
-- **Upstox look.** The panel uses the Upstox design system's colours, Inter font and button styles, in light and dark mode.
+- **Upstox look.** The panel uses the Upstox design system's Inter font and button styles. Dark is the default: pure black, quiet greys and one light accent; Light keeps the Upstox colours.
 
 Audio is never saved to disk. It is kept in memory only long enough to transcribe it.
 
@@ -72,12 +72,12 @@ Closing the panel only hides it; listening continues and both shortcuts keep wor
 ## Modes and controls
 
 - **Repo mode** (default) explains the call using your code repo, as above.
-- **Interview mode** answers general senior front-end questions (React and TypeScript) with no repo. It answers by itself: when the other person asks a question, a card shows the question, a few **Key points** and a **Say it** script. It keeps one `claude` process running for the whole call (Haiku), so an answer takes about 5 seconds after the question ends. The end-of-call summary uses Sonnet.
+- **Interview mode** answers general senior front-end questions (React and TypeScript) with no repo. It answers by itself: when the other person asks a question, a card shows the question, a few **Key points** and a **Say it** script. It keeps one `claude` process running for the whole call (Sonnet), so an answer takes about 6 seconds after the question ends (about 1.3 s of that is Sonnet being slower than Haiku, which Interview mode used before). For a coding question ("write a debounce function") the card shows a full JavaScript solution in place of the Key points, with the spoken walk-through beside it; K copies the code. The end-of-call summary uses Sonnet.
 - **Auto-answer** switch: turn off to answer only when you press Explain.
 - **Mute** button or ⌥Space: stops listening to your own microphone (`Me`). The call audio keeps going.
 - **The reading bar.** The panel is a wide, short bar (1000×340) that opens at the top centre of the screen, close to the webcam. The question is on top, **Key points** on the left, the **Say it** script in a narrow centred column (its first sentence is bold and tinted, so it is easy to start on), and the speaking time, **Copy** and **Pin** on the right. Earlier answers are numbered **History** chips along the bottom and are never replaced. If a new answer arrives while you are reading an older or pinned one, a "New:" banner offers a jump. A red bar warns when Hide from share is off, and an amber one when Claude was slow.
 - **Panel keys** (click the panel once so it has focus): ← → browse answers, 1–9 pick one, N newest, P pin, C copy the script, H toggle Hide from share. A− and A+ change the text size.
-- **Settings** (gear icon): mode, Auto-answer, Hide from share, Look (System, Light or Dark), and a see-through slider for the panel background (the text stays solid).
+- **Settings** (gear icon): mode, Auto-answer, Hide from share, Look (Dark by default, or Light or System), and a see-through slider for the panel background (the text stays solid).
 - **Hide from share** switch (on by default): keeps the panel out of screen shares, recordings and screenshots, while you still see it. It uses a macOS window setting that behaves differently across macOS versions and sharing apps, so test it with your own share first.
 
 ## Configuration
@@ -88,7 +88,7 @@ There are no settings screens. A few values are fixed in the code on purpose, to
 |---|---|
 | Whisper model path (`~/Documents/work_folder/huddle-helper/models/…`) | `Sources/HuddleHelper/Whisper.swift` |
 | Claude binary path and the repo Claude reads (`ui-pro-web-3`) | `Sources/HuddleHelper/Claude.swift` |
-| Claude models (`sonnet` for Repo mode and summaries, `haiku` for Interview answers) and all prompts | `Sources/HuddleHelper/Claude.swift` |
+| Claude models (`sonnet` for Repo mode, Interview answers and summaries) and all prompts | `Sources/HuddleHelper/Claude.swift` |
 | Notes folder (`~/Documents/huddle-notes`) | `Sources/HuddleHelper/Notes.swift` |
 | Colours, fonts, buttons | `Sources/HuddleHelper/Theme.swift` |
 

@@ -16,6 +16,7 @@ struct AnswerCard: Identifiable, Equatable {
 struct AnswerParts: Equatable {
     var keyPoints: [String] = []
     var script: [String] = []  // one sentence each
+    var code: String?  // a coding question gets a full solution here, in place of the key points
 
     /// Rough time to say the script at 150 words a minute, rounded to 5 seconds.
     var speakSeconds: Int {
@@ -25,10 +26,19 @@ struct AnswerParts: Equatable {
 
     /// Reads "**Key points**" bullets and the "**Say it**" paragraph. Without a "Say it" part (Repo mode),
     /// every line is a point and there is no script.
-    static func parse(_ text: String) -> AnswerParts {
+    static func parse(_ answer: String) -> AnswerParts {
         var parts = AnswerParts()
         var scriptText: [String] = []
         var inScript = false
+        var text = answer
+        // a fenced code block (with its "**Code**" label) comes out first, so its symbols and backticks stay as written
+        let fence = "(\\*\\*Code\\*\\*[^\\n]*\\n\\s*)?```[A-Za-z]*\\n[\\s\\S]*?\\n```"
+        if let range = text.range(of: fence, options: .regularExpression) {
+            parts.code = String(text[range])
+                .replacingOccurrences(of: "^(\\*\\*Code\\*\\*[^\\n]*\\n\\s*)?```[A-Za-z]*\\n", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\n```$", with: "", options: .regularExpression)
+            text.removeSubrange(range)
+        }
         let plain = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
         for raw in plain.split(separator: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)

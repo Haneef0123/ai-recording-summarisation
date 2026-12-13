@@ -59,6 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var panel: NSPanel!
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggleItem = NSMenuItem(title: "", action: #selector(toggle), keyEquivalent: "s")
+    private var panelCollapsed = false
+    private var expandedHeight: CGFloat = 340  // what the bar returns to; follows any resize you made
+    private static let stripHeight: CGFloat = 44
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)  // menu bar only, no Dock icon
@@ -77,13 +80,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isMovableByWindowBackground = true
-        panel.contentView = NSHostingView(rootView: PanelView(session: session))
+        let hosting = NSHostingView(rootView: PanelView(session: session))
+        hosting.sizingOptions = []  // the window size is ours (strip or full), not SwiftUI's minimum
+        panel.contentView = hosting
         // top centre of the screen, close to the webcam
         if let area = NSScreen.main?.visibleFrame {
             panel.setFrameTopLeftPoint(NSPoint(x: area.midX - panel.frame.width / 2, y: area.maxY - 24))
         } else { panel.center() }
         setUpMenu()
         track()
+        // popovers and hover hints open as new windows: give each the same share setting as it first draws
+        NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { [weak self] note in
+            guard let window = note.object as? NSWindow else { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                ShareHiding.apply(window, hide: self.session.hideFromShare, panel: self.panel)
+            }
+        }
 
         // Ctrl+Option+S toggles Start/Stop, Ctrl+Option+E runs Explain
         hotKeyHandler = { id in Task { @MainActor in
@@ -132,8 +145,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         withObservationTracking { refresh() } onChange: { Task { @MainActor in self.track() } }
     }
 
+    /// Shrinks the panel to a strip or restores it, keeping its top edge and width where they are.
+    private func applyCollapse() {
+        guard session.collapsed != panelCollapsed else { return }
+        panelCollapsed = session.collapsed
+        var frame = panel.frame
+        let height: CGFloat
+        if panelCollapsed {
+            expandedHeight = frame.height
+            height = Self.stripHeight
+            panel.minSize.height = Self.stripHeight
+        } else {
+            height = expandedHeight
+            panel.minSize.height = 240
+        }
+        frame.origin.y += frame.height - height
+        frame.size.height = height
+        panel.setFrame(frame, display: true, animate: true)
+    }
+
     private func refresh() {
+        applyCollapse()
         panel.sharingType = session.hideFromShare ? .none : .readOnly
+        for window in NSApp.windows { ShareHiding.apply(window, hide: session.hideFromShare, panel: panel) }
         panel.appearance = session.look == .system ? nil : NSAppearance(named: session.look == .dark ? .darkAqua : .aqua)
         let on = session.running
         let muted = on && session.muted

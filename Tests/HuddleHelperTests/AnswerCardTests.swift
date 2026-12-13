@@ -28,6 +28,33 @@ final class AnswerPartsTests: XCTestCase {
         XCTAssertEqual(parts.speakSeconds, 30)  // 75 words at 150 a minute
     }
 
+    func testCodeAnswerKeepsTheCodeAsWrittenAndSpeaksTheWalkThrough() {
+        let parts = AnswerParts.parse("""
+            **Code**
+            ```javascript
+            function debounce(fn, ms) {
+              let t;
+              return (...args) => { clearTimeout(t); t = setTimeout(() => fn(`${args}`), ms); };
+            }
+            ```
+
+            **Say it**
+            I keep a timer in a closure. Each call clears it and starts a new one.
+            """)
+        XCTAssertEqual(parts.code, """
+            function debounce(fn, ms) {
+              let t;
+              return (...args) => { clearTimeout(t); t = setTimeout(() => fn(`${args}`), ms); };
+            }
+            """)
+        XCTAssertTrue(parts.keyPoints.isEmpty)
+        XCTAssertEqual(parts.script, ["I keep a timer in a closure.", "Each call clears it and starts a new one."])
+    }
+
+    func testAnswerWithoutAFenceHasNoCode() {
+        XCTAssertNil(AnswerParts.parse("**Key points**\n- a\n\n**Say it**\nOne.").code)
+    }
+
     func testEmptyTextHasNothing() {
         XCTAssertEqual(AnswerParts.parse(""), AnswerParts())
     }

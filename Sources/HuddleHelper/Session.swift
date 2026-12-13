@@ -39,12 +39,22 @@ final class Session {
     var autoAnswer = true  // answer his questions without a button press
     var muted = false  // drops what the mic hears (Me); the call audio (Them) carries on
     var cards: [AnswerCard] = []  // the last 10 answers, oldest first; relaxed for tests
-    var viewingID: UUID?  // nil follows the newest answer; set when you pin or pick an older one
+    var viewingID: UUID? {  // nil follows the newest answer; set when you pin or pick an older one
+        didSet { wake() }  // pinning or picking an answer is activity, and a pinned answer keeps the bar open
+    }
     var notice: String?  // a warning for the banner, for example a slow answer
     var pendingQuestion = ""  // lines of a question still being heard, before the answer starts
     private(set) var chatReady = false
-    var look = Look(rawValue: UserDefaults.standard.string(forKey: "look") ?? "") ?? .system {
+    var look = Session.initialLook() {
         didSet { UserDefaults.standard.set(look.rawValue, forKey: "look") }
+    }
+    /// Dark is the default. The first run of this version also moves an earlier saved Look to Dark.
+    static func initialLook(_ defaults: UserDefaults = .standard) -> Look {
+        if !defaults.bool(forKey: "lookDarkDefault") {
+            defaults.set(true, forKey: "lookDarkDefault")
+            defaults.set(Look.dark.rawValue, forKey: "look")
+        }
+        return Look(rawValue: defaults.string(forKey: "look") ?? "") ?? .dark
     }
     /// How solid the panel background is, 0.4 to 1; the text is always solid.
     var opacity = (UserDefaults.standard.object(forKey: "opacity") as? Double) ?? 0.94 {
@@ -54,12 +64,54 @@ final class Session {
         didSet { UserDefaults.standard.set(textScale, forKey: "textScale") }
     }
 
+    // MARK: Auto-collapse
+    /// While listening, the bar shrinks to a thin strip once nothing has happened for `collapseAfter` seconds.
+    var autoCollapse = (UserDefaults.standard.object(forKey: "autoCollapse") as? Bool) ?? true {
+        didSet { UserDefaults.standard.set(autoCollapse, forKey: "autoCollapse"); wake() }
+    }
+    var collapseAfter = (UserDefaults.standard.object(forKey: "collapseAfter") as? Double) ?? 20 {
+        didSet { UserDefaults.standard.set(collapseAfter, forKey: "collapseAfter"); wake() }
+    }
+    private(set) var collapsed = false
+    /// Set by the panel while the pointer is over it, a popover is open or the Ask field has focus.
+    var holdOpen = false {
+        didSet { if oldValue && !holdOpen { restartCollapseTimer() } }
+    }
+    @ObservationIgnored private var collapseTask: Task<Void, Never>?
+
+    /// Expands the bar and restarts the idle timer. `extra` keeps it open longer, for example while an answer is read out.
+    func wake(extra: Double = 0) {
+        collapsed = false
+        restartCollapseTimer(extra: extra)
+    }
+
+    func collapse() { if running { collapsed = true } }
+
+    private func restartCollapseTimer(extra: Double = 0) {
+        collapseTask?.cancel()
+        guard running, autoCollapse, !collapsed else { return }
+        collapseTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64((collapseAfter + extra) * 1_000_000_000))
+            guard !Task.isCancelled, !holdOpen, viewingID == nil, pendingQuestion.isEmpty, !explaining else { return }
+            collapsed = true
+        }
+    }
+
     /// The card on screen: the one you picked or pinned, else the newest.
     var shown: AnswerCard? { cards.first { $0.id == viewingID } ?? cards.last }
     /// A newer answer that is waiting while you look at an older or pinned one.
     var newerWaiting: AnswerCard? {
         guard viewingID != nil, let last = cards.last, last.id != shown?.id else { return nil }
         return last
+    }
+
+    private var lineState: (card: UUID, index: Int)?
+    /// The script sentence you are on (0-based); each answer starts at its first sentence.
+    var currentLine: Int { lineState?.card == shown?.id ? (lineState?.index ?? 0) : 0 }
+    func setLine(_ index: Int) { if let id = shown?.id { lineState = (id, max(index, 0)) } }
+    func stepLine(_ delta: Int, of count: Int) {
+        guard count > 0 else { return }
+        setLine(min(max(currentLine + delta, 0), count - 1))
     }
 
     func select(_ id: UUID) { viewingID = id == cards.last?.id ? nil : id }
@@ -101,6 +153,7 @@ final class Session {
         (cards, viewingID, notice, pendingQuestion) = ([], nil, nil, "")
         lastQA = nil
         sent = []
+        wake()
         if mode == .interview { Task { await ensureChat()?.warmUp() } }  // pays the cold start before the first question
         do { try await whisper.start() } catch {
             fputs("whisper-server failed: \(error)\n", stderr)
@@ -121,6 +174,8 @@ final class Session {
         chat?.stop()
         chat = nil
         chatReady = false
+        collapseTask?.cancel()
+        collapsed = false  // the notes link and Start button need the full bar
         capture?.stop()  // flushes the last partial chunks into inflight
         capture = nil
         await Task.yield()
@@ -161,12 +216,16 @@ final class Session {
         let card = AnswerCard(time: began, question: q.isEmpty ? "The last minute of the call" : q)
         cards.append(card)
         if cards.count > 10 { cards.removeFirst(cards.count - 10) }
+        wake()
         if mode == .interview { await interviewAnswer(q) } else { await repoAnswer(q, heard: heard) }
+        var readTime = 0.0
         if let i = cards.firstIndex(where: { $0.id == card.id }) {
             cards[i].text = answer
             cards[i].loading = false
             cards[i].seconds = Date().timeIntervalSince(began)
+            readTime = Double(cards[i].parts.speakSeconds)
         }
+        wake(extra: readTime)  // the bar stays open while you read the script out
     }
 
     private func repoAnswer(_ q: String, heard: String?) async {
@@ -193,7 +252,7 @@ final class Session {
         return next
     }
 
-    /// Interview mode: a fast answer (Haiku, no repo) from the running chat, which already knows the call so
+    /// Interview mode: a fast answer (Sonnet, no repo) from the running chat, which already knows the call so
     /// far and only gets the new lines. If the chat fails, one slow one-shot call answers instead.
     private func interviewAnswer(_ q: String) async {
         let ask = q.isEmpty ? "Answer the interviewer's most recent question." : "Question: \(q)"
@@ -211,7 +270,7 @@ final class Session {
             // shortcut: "follow-up" is only "soon after the last answer", not same-topic
             let prev = lastQA.flatMap { Date().timeIntervalSince($0.time) < 120 ? $0 : nil }
             let earlier = prev.map { "\nEarlier you answered \"\($0.q)\" with:\n\($0.a)\n" } ?? ""
-            do { answer = try await Claude.interview("\(Claude.fast)\(earlier)\(ask)\(call)", model: "haiku") }
+            do { answer = try await Claude.interview("\(Claude.fast)\(earlier)\(ask)\(call)", model: "sonnet") }
             catch { answer = "Claude failed: \(error.localizedDescription)" }
         }
         explanations.append(Explanation(time: Date(), question: q, answer: answer))
@@ -237,6 +296,7 @@ final class Session {
         }
         asked.append(line.text)
         pendingQuestion = asked.joined(separator: " ")
+        wake()  // a collapsed bar opens as soon as he starts asking
         // a line with no full stop was cut mid-sentence, so its rest is still being transcribed
         let cut = !(line.text.trimmingCharacters(in: .whitespaces).last.map { ".?!".contains($0) } ?? true)
         let asksOutright = line.text.trimmingCharacters(in: .whitespaces).hasSuffix("?")
