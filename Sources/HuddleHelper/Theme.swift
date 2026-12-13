@@ -24,6 +24,13 @@ enum Theme {
     static let strokeTertiary = c(0xc6c6c6, 0x6e6e6e)
     static let strokeBrandSubtle = c(0xd7bcf1, 0x542087)
     static let tagLive = c(0xc63224, 0x9e1407)
+    static let tagOk = c(0x1f7a3d, 0x14532d)
+    /// the first sentence of the script, the one to start on
+    static let highlight = c(0xf3eafb, 0x3b2a57)
+    static let alarmBackground = c(0xfdecea, 0x4a1410)
+    static let alarmText = c(0xa32d2d, 0xffb4ab)
+    static let noticeBackground = c(0xfff4d6, 0x4a3b0a)
+    static let noticeText = c(0x7a5200, 0xffd98a)
     static let onBrand = c(0xffffff, 0xffffff)
     static let placeholder = c(0x6e6e6e, 0xababab)
     // NSColor for the NSPanel background (App.swift)

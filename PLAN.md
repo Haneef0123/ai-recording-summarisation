@@ -108,4 +108,6 @@ Decided later with the user; these replace the v1 rows above where they differ.
 | Hide from share | Panel only (not the menu bar icon). On by default, switchable. Relies on a macOS window setting that is OS-version dependent. |
 | Microphone | The silence threshold follows the room's quietest level (0.002 to 0.01 RMS), so a phone speaker heard through the mic is not dropped. |
 
-Not done: Jev (a decision model) as a gate for auto-answer was considered and dropped. The UI redesign (reading bar with history cards) is a separate change.
+| Panel UI | A wide reading bar near the webcam (design "C1" with a "C4" dark, see-through look): question line, Key points, a narrow centred script column, history chips for the last 10 answers, a pin so a new answer does not replace the one being read, a banner for a newer answer, warnings for "visible to share" and slow Claude. The full transcript is a popover; mode, Auto-answer, Hide from share, Look and see-through are in a settings popover. Panel keys work only while the panel has focus. |
+
+Not done: Jev (a decision model) as a gate for auto-answer was considered and dropped. Auto-collapse of the bar when idle, a pace-following script highlight and cue-card view were designed but not built.

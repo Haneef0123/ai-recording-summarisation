@@ -16,6 +16,9 @@ struct Explanation {
     let answer: String
 }
 
+/// How the panel is drawn: follow macOS, or force light or dark.
+enum Look: String, CaseIterable { case system = "System", light = "Light", dark = "Dark" }
+
 enum Mode: String, CaseIterable {
     case repo = "Repo"  // explains using ui-pro-web-3
     case interview = "Interview"  // general senior front-end answers, no repo
@@ -35,6 +38,40 @@ final class Session {
     var answerTitle = "Explanation"  // "He asked: ..." for an auto answer
     var autoAnswer = true  // answer his questions without a button press
     var muted = false  // drops what the mic hears (Me); the call audio (Them) carries on
+    var cards: [AnswerCard] = []  // the last 10 answers, oldest first; relaxed for tests
+    var viewingID: UUID?  // nil follows the newest answer; set when you pin or pick an older one
+    var notice: String?  // a warning for the banner, for example a slow answer
+    var pendingQuestion = ""  // lines of a question still being heard, before the answer starts
+    private(set) var chatReady = false
+    var look = Look(rawValue: UserDefaults.standard.string(forKey: "look") ?? "") ?? .system {
+        didSet { UserDefaults.standard.set(look.rawValue, forKey: "look") }
+    }
+    /// How solid the panel background is, 0.4 to 1; the text is always solid.
+    var opacity = (UserDefaults.standard.object(forKey: "opacity") as? Double) ?? 0.94 {
+        didSet { UserDefaults.standard.set(opacity, forKey: "opacity") }
+    }
+    var textScale = (UserDefaults.standard.object(forKey: "textScale") as? Double) ?? 1.0 {
+        didSet { UserDefaults.standard.set(textScale, forKey: "textScale") }
+    }
+
+    /// The card on screen: the one you picked or pinned, else the newest.
+    var shown: AnswerCard? { cards.first { $0.id == viewingID } ?? cards.last }
+    /// A newer answer that is waiting while you look at an older or pinned one.
+    var newerWaiting: AnswerCard? {
+        guard viewingID != nil, let last = cards.last, last.id != shown?.id else { return nil }
+        return last
+    }
+
+    func select(_ id: UUID) { viewingID = id == cards.last?.id ? nil : id }
+    func jumpToLatest() { viewingID = nil }
+    func togglePin() { viewingID = viewingID == nil ? cards.last?.id : nil }
+    /// +1 goes to an older answer, -1 to a newer one.
+    func step(_ older: Int) {
+        guard let current = cards.firstIndex(where: { $0.id == shown?.id }) else { return }
+        let target = min(max(current - older, 0), cards.count - 1)
+        select(cards[target].id)
+    }
+    func bumpText(_ delta: Double) { textScale = min(1.6, max(0.8, ((textScale + delta) * 10).rounded() / 10)) }
     // keeps the panel out of screen shares and recordings; you still see it
     var hideFromShare = (UserDefaults.standard.object(forKey: "hideFromShare") as? Bool) ?? true {
         didSet { UserDefaults.standard.set(hideFromShare, forKey: "hideFromShare") }
@@ -61,6 +98,7 @@ final class Session {
         muted = false
         (lines, explanations, answer, notesURL, startedAt) = ([], [], "", nil, Date())
         (asked, lastAuto, answerTitle) = ([], .distantPast, "Explanation")
+        (cards, viewingID, notice, pendingQuestion) = ([], nil, nil, "")
         lastQA = nil
         sent = []
         if mode == .interview { Task { await ensureChat()?.warmUp() } }  // pays the cold start before the first question
@@ -79,8 +117,10 @@ final class Session {
         guard running else { return }
         muted = false
         askTask?.cancel()  // no auto answer after Stop
+        pendingQuestion = ""
         chat?.stop()
         chat = nil
+        chatReady = false
         capture?.stop()  // flushes the last partial chunks into inflight
         capture = nil
         await Task.yield()
@@ -115,8 +155,21 @@ final class Session {
         explaining = true
         defer { explaining = false }
         answer = ""  // the card shows a spinner until the new answer arrives, not the previous answer
+        notice = nil
         answerTitle = heard == nil ? "Explanation" : "He asked: \u{201C}\(q)\u{201D}"
-        if mode == .interview { await interviewAnswer(q); return }
+        let began = Date()
+        let card = AnswerCard(time: began, question: q.isEmpty ? "The last minute of the call" : q)
+        cards.append(card)
+        if cards.count > 10 { cards.removeFirst(cards.count - 10) }
+        if mode == .interview { await interviewAnswer(q) } else { await repoAnswer(q, heard: heard) }
+        if let i = cards.firstIndex(where: { $0.id == card.id }) {
+            cards[i].text = answer
+            cards[i].loading = false
+            cards[i].seconds = Date().timeIntervalSince(began)
+        }
+    }
+
+    private func repoAnswer(_ q: String, heard: String?) async {
         let ask: String
         if heard != nil { ask = "\(Claude.reply)\nQuestion: \(q)" }
         else { ask = "\(Claude.explain)\n" + (q.isEmpty ? "Explain what was said in the last minute or so." : "Answer this question: \(q)") }
@@ -132,8 +185,9 @@ final class Session {
         if let chat, chat.alive, chat.turns < 25 { return chat }
         chat?.stop()
         let next = Claude.interviewChat()
-        do { try next.start() } catch { chat = nil; return nil }
+        do { try next.start() } catch { chat = nil; chatReady = false; return nil }
         chat = next
+        chatReady = true
         // a new process knows nothing yet, so it is given the last 3 minutes of the call
         sent = Set(lines.filter { Date().timeIntervalSince($0.start) > 180 }.map(\.id))
         return next
@@ -151,6 +205,8 @@ final class Session {
         } catch {
             chat?.stop()  // the next question starts a new process
             chat = nil
+            chatReady = false
+            notice = "Claude was slow, so this answer took the longer route."
             let call = "\n\nCall so far:\n\(Notes.transcript(lines))"
             // shortcut: "follow-up" is only "soon after the last answer", not same-topic
             let prev = lastQA.flatMap { Date().timeIntervalSince($0.time) < 120 ? $0 : nil }
@@ -180,6 +236,7 @@ final class Session {
                line.start.timeIntervalSince(prev.start) < 8 { asked.append(prev.text) }
         }
         asked.append(line.text)
+        pendingQuestion = asked.joined(separator: " ")
         // a line with no full stop was cut mid-sentence, so its rest is still being transcribed
         let cut = !(line.text.trimmingCharacters(in: .whitespaces).last.map { ".?!".contains($0) } ?? true)
         let asksOutright = line.text.trimmingCharacters(in: .whitespaces).hasSuffix("?")
@@ -189,6 +246,7 @@ final class Session {
             guard !Task.isCancelled, running else { return }
             let q = asked.joined(separator: " ")
             asked = []
+            pendingQuestion = ""
             // shortcut: a question inside the cooldown is skipped
             guard Date().timeIntervalSince(lastAuto) > (mode == .interview ? 8 : 20) else { return }
             lastAuto = Date()

@@ -38,9 +38,9 @@ enum Claude {
         """
 
     static let fast = """
-        Reply in exactly two parts, with no preamble. First "**Key points**": 3 to 5 short bullets. Then \
-        "**Say it**": a 20 to 40 second answer in the first person, in plain spoken sentences, with no \
-        code and no lists.
+        Reply in exactly two parts, with no preamble. First "**Key points**": 3 to 5 bullets of at most 8 \
+        words each. Then "**Say it**": a 20 to 40 second answer in the first person, as 3 to 5 short spoken \
+        sentences that start with a direct one-sentence answer, with no code and no lists.
         """
 
     static let interviewSummary = """

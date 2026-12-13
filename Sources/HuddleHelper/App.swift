@@ -62,10 +62,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)  // menu bar only, no Dock icon
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 520),
-                        styleMask: [.titled, .closable, .resizable, .nonactivatingPanel, .utilityWindow],
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 340),
+                        styleMask: [.titled, .closable, .resizable, .nonactivatingPanel, .utilityWindow, .fullSizeContentView],
                         backing: .buffered, defer: false)
         panel.title = "Huddle Helper"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true  // the bar's own background shows through to the panel
+        panel.minSize = NSSize(width: 720, height: 240)
+        panel.isOpaque = false  // the panel's background can be see-through; its text stays solid
+        panel.backgroundColor = .clear
         panel.isReleasedWhenClosed = false  // closing only hides it
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -73,8 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isMovableByWindowBackground = true
         panel.contentView = NSHostingView(rootView: PanelView(session: session))
-        panel.backgroundColor = Theme.panelBackground
-        panel.center()
+        // top centre of the screen, close to the webcam
+        if let area = NSScreen.main?.visibleFrame {
+            panel.setFrameTopLeftPoint(NSPoint(x: area.midX - panel.frame.width / 2, y: area.maxY - 24))
+        } else { panel.center() }
         setUpMenu()
         track()
 
@@ -127,6 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refresh() {
         panel.sharingType = session.hideFromShare ? .none : .readOnly
+        panel.appearance = session.look == .system ? nil : NSAppearance(named: session.look == .dark ? .darkAqua : .aqua)
         let on = session.running
         let muted = on && session.muted
         toggleItem.title = on ? "Stop Listening" : "Start Listening"

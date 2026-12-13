@@ -75,6 +75,9 @@ Closing the panel only hides it; listening continues and both shortcuts keep wor
 - **Interview mode** answers general senior front-end questions (React and TypeScript) with no repo. It answers by itself: when the other person asks a question, a card shows the question, a few **Key points** and a **Say it** script. It keeps one `claude` process running for the whole call (Haiku), so an answer takes about 5 seconds after the question ends. The end-of-call summary uses Sonnet.
 - **Auto-answer** switch: turn off to answer only when you press Explain.
 - **Mute** button or ⌥Space: stops listening to your own microphone (`Me`). The call audio keeps going.
+- **The reading bar.** The panel is a wide, short bar (1000×340) that opens at the top centre of the screen, close to the webcam. The question is on top, **Key points** on the left, the **Say it** script in a narrow centred column (its first sentence is bold and tinted, so it is easy to start on), and the speaking time, **Copy** and **Pin** on the right. Earlier answers are numbered **History** chips along the bottom and are never replaced. If a new answer arrives while you are reading an older or pinned one, a "New:" banner offers a jump. A red bar warns when Hide from share is off, and an amber one when Claude was slow.
+- **Panel keys** (click the panel once so it has focus): ← → browse answers, 1–9 pick one, N newest, P pin, C copy the script, H toggle Hide from share. A− and A+ change the text size.
+- **Settings** (gear icon): mode, Auto-answer, Hide from share, Look (System, Light or Dark), and a see-through slider for the panel background (the text stays solid).
 - **Hide from share** switch (on by default): keeps the panel out of screen shares, recordings and screenshots, while you still see it. It uses a macOS window setting that behaves differently across macOS versions and sharing apps, so test it with your own share first.
 
 ## Configuration
@@ -119,7 +122,8 @@ HH_SNAPSHOT_DIR=/tmp/shots swift test --filter PanelSnapshotTests
 ```
 Sources/HuddleHelper/
   App.swift          menu bar item, panel, global shortcuts, headless mode
-  PanelView.swift    the panel UI
+  PanelView.swift    the reading bar UI
+  AnswerCard.swift   one answer as a card, and the parser that splits Key points from the script
   Theme.swift        Upstox design tokens, button and input styles
   AudioCapture.swift system-output tap (Them) and microphone (Me)
   Chunker.swift      cuts audio into speech chunks, encodes WAV
