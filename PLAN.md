@@ -101,11 +101,13 @@ Decided later with the user; these replace the v1 rows above where they differ.
 | Area | Decision |
 |---|---|
 | Auto-answer | When the other person asks a question, answer without a button. Questions are found by word lists in `QuestionDetector`, answered after a short silence (0.6 s after "?", 1.5 s otherwise, 2.5 s if the line was cut mid-sentence). One auto answer at a time; a question during the 8 s cooldown is skipped. |
-| Interview mode | General senior front-end answers (React and TypeScript), no repo. Key points plus a Say it script. Haiku. Summary at the end uses Sonnet. There is no "deeper answer" (it was built, then removed). |
+| Interview mode | General senior front-end answers (React and TypeScript), no repo. Key points plus a Say it script. Sonnet (Haiku was about 1.3 s faster per answer: 1.7 s against 3.0 s in a 12-answer test). Summary at the end uses Sonnet. For a question that asks for code, a "Code" section (one JavaScript block, a complete solution) replaces the Key points and "Say it" walks through it; Claude decides from the question, and the prompt says never to include code otherwise. There is no "deeper answer" (it was built, then removed). |
 | Streaming | v1 left it out. Interview mode now keeps one long-running `claude -p` process (`ClaudeChat`) with stream-json input, which removes the CLI start-up from each answer. Words arrive at once at the end of an answer, not gradually. A failed or silent process falls back to a one-shot call. |
 | Speed | The four env vars in `Claude.swift` (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_AUTOUPDATER`, `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`) cut about 3 s from each call. |
 | Mute | A button and ⌥Space drop what the microphone hears (`Me`). The call audio (`Them`) is not muted. |
 | Hide from share | Panel only (not the menu bar icon). On by default, switchable. Relies on a macOS window setting that is OS-version dependent. |
 | Microphone | The silence threshold follows the room's quietest level (0.002 to 0.01 RMS), so a phone speaker heard through the mic is not dropped. |
 
-Not done: Jev (a decision model) as a gate for auto-answer was considered and dropped. The UI redesign (reading bar with history cards) is a separate change.
+| Panel UI | A wide reading bar near the webcam (design "C1" with a "C4" dark, see-through look): question line, Key points, a narrow centred script column, history chips for the last 10 answers, a pin so a new answer does not replace the one being read, a banner for a newer answer, warnings for "visible to share" and slow Claude. The full transcript is a popover; mode, Auto-answer, Hide from share, Look and see-through are in a settings popover. Panel keys work only while the panel has focus. Dark by default (pure black); the script line you are on is tinted and moves with the down and up arrow keys or a click. |
+
+Not done: Jev (a decision model) as a gate for auto-answer was considered and dropped. Auto-collapse of the bar when idle, a pace-following script highlight and cue-card view were designed but not built.

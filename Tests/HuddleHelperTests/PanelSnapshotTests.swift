@@ -5,59 +5,110 @@ import XCTest
 
 /// Renders the panel to PNGs (no screen recording needed). Skipped unless HH_SNAPSHOT_DIR is set.
 final class PanelSnapshotTests: XCTestCase {
+    private static let answer = """
+        **Key points**
+        - useMemo caches a value
+        - useCallback caches a function
+        - Use them when identity matters
+        - Measure before adding either
+
+        **Say it**
+        useMemo caches a value; useCallback caches a function. I use useCallback when a handler goes to a memoized child. I measure before adding either, because memoizing has a cost.
+        """
+
+    @MainActor
+    private func card(_ question: String, text: String = PanelSnapshotTests.answer, seconds: Double? = 2.1,
+                      loading: Bool = false) -> AnswerCard {
+        var card = AnswerCard(time: Date().addingTimeInterval(-4), question: question)
+        card.text = text
+        card.loading = loading
+        card.seconds = seconds
+        return card
+    }
+
     @MainActor
     func testPanelSnapshots() throws {
         guard let dir = ProcessInfo.processInfo.environment["HH_SNAPSHOT_DIR"] else {
             throw XCTSkip("HH_SNAPSHOT_DIR not set")
         }
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-
         let transcript = FileManager.default.temporaryDirectory
             .appendingPathComponent("hh-snapshot-call-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: transcript) }
         try Self.transcriptText.write(to: transcript, atomically: true, encoding: .utf8)
 
-        // (a) idle-empty
-        let idle = Session()
+        func session(running: Bool = true, hide: Bool = true) throws -> Session {
+            let s = Session()
+            s.hideFromShare = hide
+            s.opacity = 1
+            s.textScale = 1
+            try s.load(transcriptFile: transcript.path)
+            s.running = running
+            return s
+        }
+        let earlier = [card("What does React.memo do?"), card("Explain how React reconciliation works."),
+                       card("How would you decide when not to use them?")]
+        let now = card("Tell me about the difference between useMemo and useCallback in React.")
 
-        // (b) listening
-        let listening = Session()
-        try listening.load(transcriptFile: transcript.path)
-        listening.running = true
+        let idle = Session(); idle.hideFromShare = true
+        let listening = try session(); listening.pendingQuestion = "How would you handle a large list in React"
+        let answered = try session(); answered.cards = earlier + [now]
+        let thinking = try session()
+        thinking.cards = earlier + [card("How would you handle a large list?", text: "", seconds: nil, loading: true)]
+        let newer = try session(); newer.cards = earlier + [now]; newer.select(earlier[2].id)
+        let repo = try session(); repo.mode = .repo
+        repo.cards = [card("What is the LTP?", text: "- The LTP streams from the websocket.\n- See src/core/services/LiveData/index.ts.")]
+        let alarm = try session(hide: false); alarm.cards = [now]; alarm.notice = "Claude was slow, so this answer took the longer route."
+        let coding = try session()
+        coding.cards = earlier + [card("Write a debounce function.", text: """
+            **Code**
+            ```javascript
+            function debounce(fn, delay = 300) {
+              let timer;
+              const debounced = (...args) => {
+                clearTimeout(timer);
+                timer = setTimeout(() => fn.apply(this, args), delay);
+              };
+              debounced.cancel = () => clearTimeout(timer);
+              return debounced;
+            }
+            ```
 
-        // (c) answered
-        let answered = Session()
-        try answered.load(transcriptFile: transcript.path)
-        answered.answer = "\n\n" + """
-            - The **option chain LTP** is the last traded price for the nearest expiry.
-            - It streams from the websocket in `src/core/services/LiveData/index.ts`, one tick per second.
-            - The snapshot endpoint renders first on load, so the LTP can show a stale value until the websocket connects and the ticker takes over.
-            - The cache layer holds the last snapshot until the websocket connects and then the LTP starts ticking live for every strike.
-            The live data service pulls the LTP every second from the websocket so the value stays fresh while the call is running and the option chain keeps updating throughout the session.
-            """
-        answered.notesURL = URL(fileURLWithPath: "/tmp/HuddleHelper-test/2026-11-17 174436.md")
+            **Say it**
+            I keep the timer in a closure. Every call clears the old timer and starts a new one, so the function runs once typing stops. I also return a cancel method so a React component can clear it on unmount.
+            """)]
+        let failed = try session(); failed.cards = [card("Explain closures.", text: "Claude failed: not logged in", seconds: nil)]
 
-        // (d) answered-short
-        let answeredShort = Session()
-        try answeredShort.load(transcriptFile: transcript.path)
-        answeredShort.answer = "**LTP** means last traded price."
-        answeredShort.notesURL = URL(fileURLWithPath: "/tmp/HuddleHelper-test/2026-11-17 174436.md")
-
-        let states: [(String, Session)] = [("idle-empty", idle), ("listening", listening), ("answered", answered), ("answered-short", answeredShort)]
+        let states: [(String, Session)] = [("idle", idle), ("hearing", listening), ("answered", answered),
+                                           ("thinking", thinking), ("new-waiting", newer), ("repo", repo),
+                                           ("alarm-and-notice", alarm), ("failed", failed), ("code", coding)]
         for (name, session) in states {
             try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png")
             try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png")
         }
+        // the thin strip it shrinks to when idle: listening with earlier answers, and with the share alarm
+        let strip = try session(); strip.cards = earlier + [now]; strip.collapse()
+        let stripAlarm = try session(hide: false); stripAlarm.collapse()
+        for (name, session) in [("strip", strip), ("strip-alarm", stripAlarm)] {
+            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 44)
+            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 44)
+        }
+        // the second sentence of the script is the current one
+        answered.setLine(1)
+        try render(answered, appearance: .darkAqua, to: "\(dir)/answered-line2-dark.png")
+        answered.setLine(0)
+        // see-through and large text, dark
+        answered.opacity = 0.6; answered.textScale = 1.3
+        try render(answered, appearance: .darkAqua, to: "\(dir)/answered-dark-see-through-large.png")
     }
 
     @MainActor
-    private func render(_ session: Session, appearance: NSAppearance.Name, to path: String) throws {
+    private func render(_ session: Session, appearance: NSAppearance.Name, to path: String, height: CGFloat = 340) throws {
         let view = NSHostingView(rootView: PanelView(session: session))
-        view.frame = NSRect(x: 0, y: 0, width: 420, height: 560)
+        view.frame = NSRect(x: 0, y: 0, width: 1000, height: height)
         view.appearance = NSAppearance(named: appearance)
 
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless],
-                              backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = view
         view.layoutSubtreeIfNeeded()
         view.displayIfNeeded()
@@ -73,13 +124,9 @@ final class PanelSnapshotTests: XCTestCase {
     }
 
     private static let transcriptText = """
-        Them: so we need to look at the option chain LTP and see where the premium is
-        Me: the option chain LTP, got it
-        Them: the live data service pulls the LTP every second from the websocket
-        Them: the snapshot endpoint is what we render first on load, so the LTP can show a stale value until the websocket connects and the ticker takes over
-        Me: is the stale value because of the cache layer holding the last snapshot
-        Them: exactly, the cache holds the last snapshot until the websocket connects and then the LTP starts ticking live
-        Them: check src/core/services/LiveData/index.ts to see how the snapshot and the ticker merge
-        Me: okay I will check that file now
+        Them: so we need to look at how the memo hooks behave
+        Me: sure, go ahead
+        Them: tell me about the difference between use memo and use callback in React
+        Them: and how would you handle that with a large list
         """
 }

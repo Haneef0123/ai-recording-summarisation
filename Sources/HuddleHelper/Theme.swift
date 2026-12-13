@@ -11,23 +11,37 @@ enum Theme {
             ? NSColor(hex: dark) : NSColor(hex: light) }
     }
 
-    static let backgroundDefault = c(0xffffff, 0x1b1b1b)
-    static let backgroundSubtle = c(0xf9f9f9, 0x262626)
+    static let backgroundDefault = c(0xffffff, 0x000000)
+    static let backgroundSubtle = c(0xf9f9f9, 0x141414)
     static let backgroundCalloutBrand = c(0xfbf8fd, 0x262626)
     static let backgroundBrand = c(0x542087, 0x8d4dd1)
-    static let textPrimary = c(0x262626, 0xf1f1f1)
-    static let textSecondary = c(0x6e6e6e, 0xc6c6c6)
-    static let textTertiary = c(0xc6c6c6, 0x919191)
-    static let textLink = c(0x542087, 0xc39cea)
+    static let textPrimary = c(0x262626, 0xededed)
+    static let textSecondary = c(0x6e6e6e, 0xa8a8a8)
+    static let textTertiary = c(0xc6c6c6, 0x8a8a8a)
+    static let textLink = c(0x542087, 0xededed)
     static let textBrandSubtle = c(0x8d4dd1, 0xaf7ce2)
-    static let strokeSecondary = c(0xf1f1f1, 0x262626)
+    static let strokeSecondary = c(0xf1f1f1, 0x1f1f1f)
     static let strokeTertiary = c(0xc6c6c6, 0x6e6e6e)
     static let strokeBrandSubtle = c(0xd7bcf1, 0x542087)
-    static let tagLive = c(0xc63224, 0x9e1407)
+    static let tagLive = c(0xc63224, 0xe5484d)
+    static let tagOk = c(0x1f7a3d, 0x6fcf97)
+    /// the first sentence of the script, the one to start on
+    static let highlight = c(0xf3eafb, 0x2e2e2e)
+    static let alarmBackground = c(0xfdecea, 0x4a1410)
+    static let alarmText = c(0xa32d2d, 0xffb4ab)
+    static let noticeBackground = c(0xfff4d6, 0x4a3b0a)
+    static let noticeText = c(0x7a5200, 0xffd98a)
     static let onBrand = c(0xffffff, 0xffffff)
     static let placeholder = c(0x6e6e6e, 0xababab)
+    // dark is pure black with quiet greys and one light accent; light keeps the Upstox look
+    static let barBackground = c(0xf9f9f9, 0x000000)
+    static let controlFill = c(0xffffff, 0x141414)
+    static let controlStroke = c(0xc6c6c6, 0x141414)
+    static let textDim = c(0x6e6e6e, 0x8f8f8f)
+    static let selectedFill = c(0x542087, 0xededed)
+    static let onSelected = c(0xffffff, 0x000000)
     // NSColor for the NSPanel background (App.swift)
-    static let panelBackground = ns(0xffffff, 0x1b1b1b)
+    static let panelBackground = ns(0xffffff, 0x000000)
 
     // MARK: Typography (Inter, line-height is default)
     static let bodySSemiBold = Font.custom("Inter", size: 14).weight(.semibold)
@@ -48,8 +62,9 @@ enum Theme {
     }
 
     struct SecondaryButtonStyle: ButtonStyle {
+        var isLoading = false
         func makeBody(configuration: Configuration) -> some View {
-            ButtonLabel(configuration: configuration, kind: .secondary, isLoading: false)
+            ButtonLabel(configuration: configuration, kind: .secondary, isLoading: isLoading)
         }
     }
 
@@ -74,18 +89,17 @@ enum Theme {
             switch kind {
             case .primary:
                 switch visual {
-                case .loading, .default: return (Theme.backgroundBrand, Theme.onBrand, Theme.backgroundBrand)
-                case .hover: return (Theme.c(0x8d4dd1, 0x7132b0), Theme.onBrand, Theme.c(0x8d4dd1, 0x7132b0))
-                case .pressed: return (Theme.c(0x37135b, 0x8d4dd1), Theme.onBrand, Theme.c(0x37135b, 0x8d4dd1))
-                case .disabled: return (Theme.c(0xf1f1f1, 0x3b3b3b), Theme.c(0xc6c6c6, 0x6e6e6e), Theme.c(0xf1f1f1, 0x3b3b3b))
+                case .loading, .default: return (Theme.selectedFill, Theme.onSelected, Theme.selectedFill)
+                case .hover: return (Theme.c(0x8d4dd1, 0xffffff), Theme.onSelected, Theme.c(0x8d4dd1, 0xffffff))
+                case .pressed: return (Theme.c(0x37135b, 0xcfcfcf), Theme.onSelected, Theme.c(0x37135b, 0xcfcfcf))
+                case .disabled: return (Theme.c(0xf1f1f1, 0x1f1f1f), Theme.c(0xc6c6c6, 0x6e6e6e), Theme.c(0xf1f1f1, 0x1f1f1f))
                 }
             case .secondary:
                 switch visual {
-                case .default: return (.clear, Theme.c(0x542087, 0xc39cea), Theme.c(0x542087, 0xc39cea))
-                case .hover: return (Theme.c(0xfbf8fd, 0x262626), Theme.c(0x542087, 0xc39cea), Theme.c(0x542087, 0xc39cea))
-                case .pressed: return (Theme.c(0x8d4dd1, 0x7132b0), Theme.onBrand, Theme.c(0x8d4dd1, 0x7132b0))
+                case .default, .loading: return (Theme.controlFill, Theme.c(0x542087, 0xededed), Theme.c(0x542087, 0x141414))
+                case .hover: return (Theme.c(0xfbf8fd, 0x262626), Theme.c(0x542087, 0xededed), Theme.c(0x542087, 0x262626))
+                case .pressed: return (Theme.c(0x8d4dd1, 0x3a3a3a), Theme.c(0xffffff, 0xededed), Theme.c(0x8d4dd1, 0x3a3a3a))
                 case .disabled: return (.clear, Theme.c(0xc6c6c6, 0x6e6e6e), Theme.c(0xc6c6c6, 0x262626))
-                case .loading: return (.clear, Theme.c(0x542087, 0xc39cea), Theme.c(0x542087, 0xc39cea))
                 }
             }
         }
@@ -93,7 +107,7 @@ enum Theme {
         var body: some View {
             let (bg, fg, border) = colors
             HStack(spacing: 6) {
-                if isLoading { ProgressView().controlSize(.small).tint(Theme.onBrand) }
+                if isLoading { ProgressView().controlSize(.small).tint(fg) }
                 configuration.label
             }
             .font(Theme.bodySSemiBold)
@@ -129,10 +143,10 @@ enum Theme {
             }
             .padding(.vertical, 6)
             .padding(.horizontal, 10)
-            .background(Theme.backgroundDefault)
+            .background(Theme.controlFill)
             .clipShape(Theme.radius6)
             .overlay(Theme.radius6.stroke(
-                focused ? Theme.c(0x542087, 0xd7bcf1) : Theme.c(0xc6c6c6, 0x3b3b3b), lineWidth: 1))
+                focused ? Theme.c(0x542087, 0xededed) : Theme.controlStroke, lineWidth: 1))
         }
     }
 }
