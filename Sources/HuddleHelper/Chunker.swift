@@ -9,7 +9,10 @@ struct Chunk {
 struct Chunker {
     static let rate = 16000
     static let window = 1600  // 100 ms
-    // shortcut: fixed RMS threshold (about -40 dBFS), add auto-calibration if the mic is too quiet or noisy
+    // Speech counts above 3x the quietest recent level, kept between 0.002 and 0.01 (about -54 to -40 dBFS).
+    // The old fixed 0.01 dropped a phone's speaker heard through the room mic; the cap keeps it never less
+    // sensitive than before to a noisy room.
+    static let minRMS: Float = 0.002
     static let silenceRMS: Float = 0.01
     static let pauseWindows = 6  // 600 ms
     static let maxSamples = 6 * rate
@@ -21,6 +24,7 @@ struct Chunker {
     private var voiced = 0
     private var quietRun = 0
     private var startSample = 0
+    private var floor: Float = .infinity  // quietest recent level; creeps up so a noisier room is followed
 
     init(origin: Date = Date()) { self.origin = origin }
 
@@ -30,9 +34,11 @@ struct Chunker {
         while pending.count >= Self.window {
             let w = Array(pending.prefix(Self.window))
             pending.removeFirst(Self.window)
-            let quiet = Self.rms(w) < Self.silenceRMS
+            let level = Self.rms(w)
+            floor = level < floor ? level : floor + (level - floor) * 0.002
+            let quiet = level < min(Self.silenceRMS, max(Self.minRMS, floor * 3))
+            consumed += Self.window  // every window counts, or a chunk after a 6 s cut starts too early
             if buffer.isEmpty {
-                consumed += Self.window
                 if quiet { continue }  // leading silence is never kept
                 startSample = consumed - Self.window
             }

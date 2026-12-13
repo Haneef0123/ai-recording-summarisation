@@ -11,7 +11,7 @@ struct PanelView: View {
             transcriptCard
             askSection
             if !session.answer.isEmpty || session.explaining {
-                answerCard
+                answerCard(session.answerTitle, session.answer, loading: session.explaining)
             }
             footer
         }
@@ -26,16 +26,19 @@ struct PanelView: View {
                 .font(Theme.bodySSemiBold)
                 .foregroundStyle(Theme.textPrimary)
             if session.running {
-                Text("LIVE")
+                Text(session.muted ? "MIC MUTED" : "LIVE")
                     .font(Theme.body2XSSemiBold)
                     .foregroundStyle(Theme.onBrand)
                     .padding(.vertical, 2)
                     .padding(.horizontal, 6)
-                    .background(Theme.tagLive)
+                    .background(session.muted ? Theme.textSecondary : Theme.tagLive)
                     .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             }
             Spacer()
             if session.running {
+                Button(session.muted ? "Unmute" : "Mute") { session.toggleMute() }
+                    .buttonStyle(Theme.SecondaryButtonStyle())
+                    .help("Mute your mic (\u{2325}Space)")
                 Button("Stop") { Task { await session.toggle() } }
                     .buttonStyle(Theme.SecondaryButtonStyle())
             } else {
@@ -107,24 +110,58 @@ struct PanelView: View {
                     .buttonStyle(Theme.PrimaryButtonStyle(isLoading: session.explaining))
                     .disabled(session.explaining)
             }
-            Text("⌃⌥E")
-                .font(Theme.bodyXSRegular)
-                .foregroundStyle(Theme.textTertiary)
+            HStack {
+                Text("⌃⌥E explain · ⌥Space mute mic")
+                    .font(Theme.bodyXSRegular)
+                    .foregroundStyle(Theme.textTertiary)
+                Spacer()
+                Picker("", selection: $session.mode) {
+                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 130)
+                Toggle("Auto-answer", isOn: $session.autoAnswer)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(Theme.bodyXSRegular)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            HStack {
+                if session.hideFromShare {
+                    Label("HIDDEN FROM SHARE", systemImage: "eye.slash")
+                        .font(Theme.body2XSSemiBold)
+                        .foregroundStyle(Theme.onBrand)
+                        .padding(.vertical, 2)
+                        .padding(.horizontal, 6)
+                        .background(Theme.textSecondary)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                }
+                Spacer()
+                Toggle("Hide from share", isOn: $session.hideFromShare)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(Theme.bodyXSRegular)
+                    .foregroundStyle(Theme.textSecondary)
+            }
         }
     }
 
-    private var answerCard: some View {
+    private func answerCard(_ title: String, _ text: String, loading: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Explanation")
-                .font(Theme.bodyXSSemiBold)
-                .foregroundStyle(Theme.textBrandSubtle)
-            if answerScrolls {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(Theme.bodyXSSemiBold)
+                    .foregroundStyle(Theme.textBrandSubtle)
+                if loading { ProgressView().controlSize(.mini) }
+            }
+            if answerScrolls(text) {
                 ScrollView {
-                    answerText
+                    answerText(text)
                 }
                 .frame(height: 180)
             } else {
-                answerText
+                answerText(text)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,23 +172,23 @@ struct PanelView: View {
             .stroke(Theme.strokeBrandSubtle, lineWidth: 1))
     }
 
-    private var answerText: some View {
-        Text(markdown)
+    private func answerText(_ text: String) -> some View {
+        Text(markdown(text))
             .font(Theme.bodySRegular)
             .foregroundStyle(Theme.textPrimary)
             .textSelection(.enabled)
     }
 
-    private var markdown: AttributedString {
-        var text = session.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func markdown(_ answer: String) -> AttributedString {
+        var text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         text = text.replacingOccurrences(of: "(?m)^([ \t]*)[-*] ", with: "$1• ", options: .regularExpression)
         return (try? AttributedString(markdown: text,
                                       options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
     }
 
-    private var answerScrolls: Bool {
-        let ns = NSMutableAttributedString(attributedString: NSAttributedString(markdown))
+    private func answerScrolls(_ text: String) -> Bool {
+        let ns = NSMutableAttributedString(attributedString: NSAttributedString(markdown(text)))
         ns.addAttribute(.font, value: NSFont(name: "Inter", size: 14) ?? NSFont.systemFont(ofSize: 14),
                         range: NSRange(location: 0, length: ns.length))
         let width: CGFloat = 420 - 2 * 16 - 2 * 12  // panel width minus panel padding minus card padding

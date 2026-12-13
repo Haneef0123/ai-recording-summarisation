@@ -1,0 +1,111 @@
+import Foundation
+
+enum ChatError: LocalizedError {
+    case dead, timeout, claude(String)
+    var errorDescription: String? {
+        switch self {
+        case .dead: "the Claude process is not running"
+        case .timeout: "Claude did not answer in time"
+        case .claude(let message): message
+        }
+    }
+}
+
+/// One long-running `claude -p` process that keeps the conversation between questions, so each answer
+/// skips the ~3 s start-up of a fresh process. Questions run one at a time, in the order they were asked.
+@MainActor
+final class ClaudeChat {
+    private let process = Process()
+    private let input = Pipe()
+    private var pending: CheckedContinuation<String, Error>?
+    private var timeoutTask: Task<Void, Never>?
+    private var chain: Task<Void, Never>?
+    private let timeout: Double
+    private(set) var alive = false
+    private(set) var turns = 0
+
+    /// `arguments` must make the executable read stream-json messages on stdin and print stream-json events.
+    init(executable: String, arguments: [String], cwd: String, environment: [String: String], timeout: Double = 30) {
+        self.timeout = timeout
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: cwd)
+        process.environment = environment
+        process.standardInput = input
+    }
+
+    func start() throws {
+        let (out, err) = (Pipe(), Pipe())
+        process.standardOutput = out
+        process.standardError = err
+        try process.run()
+        alive = true
+        // stderr is drained so a full pipe can never block the process
+        Task.detached { _ = try? err.fileHandleForReading.readToEnd() }
+        Task { @MainActor [weak self] in
+            do { for try await line in out.fileHandleForReading.bytes.lines { self?.handle(line) } } catch {}
+            self?.died()
+        }
+    }
+
+    func stop() {
+        alive = false
+        timeoutTask?.cancel()
+        try? input.fileHandleForWriting.close()  // `claude -p` exits when its input closes
+        if process.isRunning { process.terminate() }
+        complete(.failure(ChatError.dead))
+    }
+
+    /// A throwaway first turn, so the cold start is over before the first real question.
+    func warmUp() async { _ = try? await ask("Reply with just OK.") }
+
+    /// Sends one user message and returns the reply once Claude has finished it.
+    func ask(_ prompt: String) async throws -> String {
+        let previous = chain
+        let work = Task { @MainActor in
+            _ = await previous?.value
+            return try await self.send(prompt)
+        }
+        chain = Task { _ = try? await work.value }
+        return try await work.value
+    }
+
+    private func send(_ prompt: String) async throws -> String {
+        guard alive else { throw ChatError.dead }
+        turns += 1
+        return try await withCheckedThrowingContinuation { continuation in
+            pending = continuation
+            let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": prompt]]
+            do {
+                let data = try JSONSerialization.data(withJSONObject: message) + Data("\n".utf8)
+                try input.fileHandleForWriting.write(contentsOf: data)
+            } catch { complete(.failure(error)); return }
+            timeoutTask = Task { @MainActor [weak self, timeout] in
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self?.complete(.failure(ChatError.timeout))
+                self?.stop()  // a late reply would answer the wrong question, so the process goes
+            }
+        }
+    }
+
+    private func handle(_ line: String) {
+        guard let data = line.data(using: .utf8),
+              let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              event["type"] as? String == "result" else { return }
+        let text = event["result"] as? String ?? ""
+        complete(event["is_error"] as? Bool == true ? .failure(ChatError.claude(text)) : .success(text))
+    }
+
+    private func died() {
+        alive = false
+        complete(.failure(ChatError.dead))
+    }
+
+    private func complete(_ result: Result<String, Error>) {
+        timeoutTask?.cancel()
+        guard let continuation = pending else { return }
+        pending = nil
+        continuation.resume(with: result)
+    }
+}

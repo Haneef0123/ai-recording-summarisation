@@ -93,3 +93,19 @@ These are not in v1: replay at slower speed, a jargon word list for whisper, aut
 - **AirPods in call mode:** when Slack opens the AirPods mic, Bluetooth switches to a low-quality call profile. Captions may be less accurate. Step 0 checks this.
 - **Usage:** every Explain sends the whole call so far. A 1-hour call is about 13k tokens plus repo reads, so heavy use on long calls eats into your plan's limits.
 - **Shared output:** music or videos playing during the call end up in the transcript as **Them**.
+
+## Changes since v1 (2026-12-13)
+
+Decided later with the user; these replace the v1 rows above where they differ.
+
+| Area | Decision |
+|---|---|
+| Auto-answer | When the other person asks a question, answer without a button. Questions are found by word lists in `QuestionDetector`, answered after a short silence (0.6 s after "?", 1.5 s otherwise, 2.5 s if the line was cut mid-sentence). One auto answer at a time; a question during the 8 s cooldown is skipped. |
+| Interview mode | General senior front-end answers (React and TypeScript), no repo. Key points plus a Say it script. Haiku. Summary at the end uses Sonnet. There is no "deeper answer" (it was built, then removed). |
+| Streaming | v1 left it out. Interview mode now keeps one long-running `claude -p` process (`ClaudeChat`) with stream-json input, which removes the CLI start-up from each answer. Words arrive at once at the end of an answer, not gradually. A failed or silent process falls back to a one-shot call. |
+| Speed | The four env vars in `Claude.swift` (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_AUTOUPDATER`, `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`) cut about 3 s from each call. |
+| Mute | A button and ⌥Space drop what the microphone hears (`Me`). The call audio (`Them`) is not muted. |
+| Hide from share | Panel only (not the menu bar icon). On by default, switchable. Relies on a macOS window setting that is OS-version dependent. |
+| Microphone | The silence threshold follows the room's quietest level (0.002 to 0.01 RMS), so a phone speaker heard through the mic is not dropped. |
+
+Not done: Jev (a decision model) as a gate for auto-answer was considered and dropped. The UI redesign (reading bar with history cards) is a separate change.
