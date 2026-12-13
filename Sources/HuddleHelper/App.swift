@@ -80,10 +80,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Ctrl+Option+S toggles Start/Stop, Ctrl+Option+E runs Explain
         hotKeyHandler = { id in Task { @MainActor in
-            if id == 1 { await self.session.toggle() } else { await self.session.explain() }
+            switch id {
+            case 1: await self.session.toggle()
+            case 3: self.session.toggleMute()
+            default: await self.session.explain()
+            }
         } }
         register(kVK_ANSI_S, id: 1)
         register(kVK_ANSI_E, id: 2)
+        register(kVK_Space, id: 3, modifiers: optionKey)  // Option+Space mutes the mic
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var id = EventHotKeyID()
@@ -121,19 +126,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refresh() {
+        panel.sharingType = session.hideFromShare ? .none : .readOnly
         let on = session.running
+        let muted = on && session.muted
         toggleItem.title = on ? "Stop Listening" : "Start Listening"
-        let label = on ? "Huddle Helper is listening" : "Huddle Helper is idle"
+        let label = muted ? "Huddle Helper is listening, mic muted"
+            : on ? "Huddle Helper is listening" : "Huddle Helper is idle"
         // template symbols follow the menu bar's light/dark tint, so "listening" is only a filled shape, no colour
-        statusItem.button?.image = NSImage(systemSymbolName: on ? "waveform.circle.fill" : "waveform",
+        statusItem.button?.image = NSImage(systemSymbolName: muted ? "waveform.slash" : on ? "waveform.circle.fill" : "waveform",
                                            accessibilityDescription: label)
     }
 
     func menuWillOpen(_ menu: NSMenu) { refresh() }
 
-    private func register(_ key: Int, id: UInt32) {
+    private func register(_ key: Int, id: UInt32, modifiers: Int = controlKey | optionKey) {
         var ref: EventHotKeyRef?
-        RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey),
+        RegisterEventHotKey(UInt32(key), UInt32(modifiers),
                             EventHotKeyID(signature: OSType(0x4848_4C50), id: id),
                             GetApplicationEventTarget(), 0, &ref)
     }

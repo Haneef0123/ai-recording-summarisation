@@ -67,6 +67,15 @@ Closing the panel only hides it; listening continues and both shortcuts keep wor
 |---|---|
 | ⌃⌥S | Start or stop listening |
 | ⌃⌥E | Explain |
+| ⌥Space | Mute or unmute your microphone |
+
+## Modes and controls
+
+- **Repo mode** (default) explains the call using your code repo, as above.
+- **Interview mode** answers general senior front-end questions (React and TypeScript) with no repo. It answers by itself: when the other person asks a question, a card shows the question, a few **Key points** and a **Say it** script. It keeps one `claude` process running for the whole call (Haiku), so an answer takes about 5 seconds after the question ends. The end-of-call summary uses Sonnet.
+- **Auto-answer** switch: turn off to answer only when you press Explain.
+- **Mute** button or ⌥Space: stops listening to your own microphone (`Me`). The call audio keeps going.
+- **Hide from share** switch (on by default): keeps the panel out of screen shares, recordings and screenshots, while you still see it. It uses a macOS window setting that behaves differently across macOS versions and sharing apps, so test it with your own share first.
 
 ## Configuration
 
@@ -76,7 +85,7 @@ There are no settings screens. A few values are fixed in the code on purpose, to
 |---|---|
 | Whisper model path (`~/Documents/work_folder/huddle-helper/models/…`) | `Sources/HuddleHelper/Whisper.swift` |
 | Claude binary path and the repo Claude reads (`ui-pro-web-3`) | `Sources/HuddleHelper/Claude.swift` |
-| Claude model (`sonnet`) and the explain and summary prompts | `Sources/HuddleHelper/Claude.swift` |
+| Claude models (`sonnet` for Repo mode and summaries, `haiku` for Interview answers) and all prompts | `Sources/HuddleHelper/Claude.swift` |
 | Notes folder (`~/Documents/huddle-notes`) | `Sources/HuddleHelper/Notes.swift` |
 | Colours, fonts, buttons | `Sources/HuddleHelper/Theme.swift` |
 
@@ -115,8 +124,10 @@ Sources/HuddleHelper/
   AudioCapture.swift system-output tap (Them) and microphone (Me)
   Chunker.swift      cuts audio into speech chunks, encodes WAV
   Whisper.swift      runs whisper-server, sends it audio
-  Session.swift      transcript, Explain, summary flow
-  Claude.swift       runs the claude CLI
+  Session.swift      transcript, auto-answer, Explain, summary flow
+  QuestionDetector.swift decides if a transcript line is a question
+  Claude.swift       prompts and one-shot claude CLI calls
+  ClaudeChat.swift   one long-running claude process for Interview mode
   Notes.swift        builds and saves the markdown notes
 Tests/HuddleHelperTests/
 PLAN.md              the agreed design and decisions
@@ -130,10 +141,11 @@ build.sh             build, sign, install
 - Captions are the raw output of the speech model, so technical words are often misheard (for example "scrip" as "script"). Explain and the summary correct them; the live captions do not.
 - Capture is tied to the output device chosen when you press Start. If you switch headphones mid-call, stop and start again.
 - Claude reads the repo as it is on disk, on whatever branch is checked out.
-- Long calls send the whole transcript with every Explain, which uses more of your Claude plan's limits.
+- Repo mode sends the whole transcript with every Explain, which uses more of your Claude plan's limits. Interview mode sends only the new lines.
+- Auto-answer finds questions with simple word lists. It can miss unusual phrasings and can fire on a statement that looks like a question. On a phone call, where everything reaches the microphone as `Me`, your own questions count too.
 
 ## Privacy
 
 - Speech to text runs locally with whisper.cpp. No audio leaves your Mac and none is stored.
-- The transcript text is sent to Claude through your own subscription when you press Explain or Stop.
+- The transcript text is sent to Claude through your own subscription when you press Explain or Stop, and when Auto-answer fires.
 - Tell the people on the call if you transcribe them. Some workplaces require it.

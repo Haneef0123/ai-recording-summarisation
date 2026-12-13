@@ -16,6 +16,28 @@ final class ChunkerTests: XCTestCase {
         XCTAssertEqual(Double(chunks[0].samples.count) / 16000, 1.6, accuracy: 0.11)
     }
 
+    func testQuietSpeechInAQuietRoomIsKept() {
+        // rms about 0.007: under the old fixed 0.01 threshold, well above a 0.0003 room hum
+        let hum = (0..<8000).map { 0.0004 * sin(Float($0) * 0.05) }
+        let quietSpeech = (0..<16000).map { 0.01 * sin(Float($0) * 0.1) }
+        var c = Chunker(origin: t0)
+        XCTAssertEqual(c.add(hum + quietSpeech + silence(0.7)).count, 1)
+    }
+
+    func testNoisyRoomKeepsTheOldThreshold() {
+        // rms about 0.007 sustained is background noise, not speech
+        let noise = (0..<48000).map { 0.01 * sin(Float($0) * 0.1) }
+        var c = Chunker(origin: t0)
+        XCTAssertTrue(c.add(noise).isEmpty)
+    }
+
+    func testChunkAfterASixSecondCutStartsWhereItBegan() {
+        var c = Chunker(origin: t0)
+        XCTAssertEqual(c.add(tone(8)).count, 1)
+        let rest = c.flush()
+        XCTAssertEqual(rest!.start.timeIntervalSince(t0), 6.0, accuracy: 0.001)
+    }
+
     func testCutsAtSixSeconds() {
         var c = Chunker(origin: t0)
         let chunks = c.add(tone(7))

@@ -19,6 +19,54 @@ enum Claude {
         paths or features when it helps.
         """
 
+    static let reply = """
+        The lead just asked the user a question on the call. Give the user something short to say \
+        back: at most 3 short bullets, naming real file paths when the repo answers it. If it is \
+        about the user's own status, opinion or plans and the call does not settle it, say only \
+        what he is asking.
+        """
+
+    // Interview mode: general senior front-end answers, no repo.
+    static let interviewRole = """
+        You quietly help a senior front-end developer (React and TypeScript) during a live job interview. \
+        The transcript is raw speech-to-text with misheard jargon: silently fix technical terms. "Them" is \
+        the interviewer and "Me" is the candidate, but on a speakerphone the interviewer can appear as "Me", \
+        so judge by content. Answer at senior level: correct and concrete, with trade-offs where they matter. \
+        Use plain, simple English that sounds natural when spoken. Never invent the candidate's own \
+        experience, employers, projects or numbers: for a question about their past ("tell me about a \
+        time..."), say what is being asked and give a short structure they can fill with a real story.
+        """
+
+    static let fast = """
+        Reply in exactly two parts, with no preamble. First "**Key points**": 3 to 5 short bullets. Then \
+        "**Say it**": a 20 to 40 second answer in the first person, in plain spoken sentences, with no \
+        code and no lists.
+        """
+
+    static let interviewSummary = """
+        Summarise this interview with exactly these sections: "## Questions asked" (one line each, with a \
+        short note on how the answer went if the candidate answered), "## Topics to revise", \
+        "## Open points". Plain English.
+        """
+
+    // update checks, telemetry and other background traffic cost about 3 s of every call (6.6 s -> 3.4 s)
+    private static let quietEnvironment = ProcessInfo.processInfo.environment.merging([
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1",
+        "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"]) { _, new in new }
+
+    /// Interview mode keeps one process for the whole call; the answer format is part of its system prompt.
+    @MainActor static func interviewChat() -> ClaudeChat {
+        ClaudeChat(executable: binary,
+                   arguments: ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                               "--model", "haiku", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+                               "--no-session-persistence", "--system-prompt", "\(interviewRole)\n\n\(fast)"],
+                   cwd: NSTemporaryDirectory(), environment: quietEnvironment)
+    }
+
+    static func interview(_ prompt: String, model: String) async throws -> String {
+        try await run(prompt, model: model, tools: "", system: interviewRole, cwd: NSTemporaryDirectory())
+    }
+
     static let summary = """
         Summarise the call with exactly these sections: "## What was discussed", \
         "## My action items" (with any deadlines), "## Repo files / features mentioned" (real \
@@ -26,14 +74,16 @@ enum Claude {
         """
 
     /// Prompt goes in over stdin; a non-zero exit throws with stderr as the message.
-    static func run(_ prompt: String) async throws -> String {
+    static func run(_ prompt: String, model: String = "sonnet", tools: String = "Read,Grep,Glob",
+                    system: String = Claude.role, cwd: String = Claude.repo) async throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: binary)
-        p.currentDirectoryURL = URL(fileURLWithPath: repo)
+        p.currentDirectoryURL = URL(fileURLWithPath: cwd)
         // empty --setting-sources keeps the repo's hooks (Stop -> npm run typecheck) from running
-        p.arguments = ["-p", "--model", "sonnet", "--tools", "Read,Grep,Glob", "--setting-sources", "",
+        p.arguments = ["-p", "--model", model, "--tools", tools, "--setting-sources", "",
                        "--strict-mcp-config", "--no-session-persistence", "--output-format", "text",
-                       "--append-system-prompt", role]
+                       "--append-system-prompt", system]
+        p.environment = quietEnvironment
         let (inp, out, err) = (Pipe(), Pipe(), Pipe())
         p.standardInput = inp
         p.standardOutput = out
