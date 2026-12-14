@@ -88,6 +88,77 @@ enum Claude {
         4 to 6 short first-person sentences to say while writing it.
         """
 
+    /// The candidate's editor compared with the step they are on and the requirements.
+    static func taskCheckRequest(plan: TaskPlan, step: Int) -> String {
+        let s = plan.steps.indices.contains(step) ? plan.steps[step] : nil
+        let requirements = plan.understood.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        let steps = plan.steps.enumerated().map { "\($0.offset + 1). \($0.element.title)" + ($0.element.path.isEmpty ? "" : " | \($0.element.path)") }.joined(separator: "\n")
+        let current = s.map { "I am on step \(step + 1): \"\($0.title)\"\($0.path.isEmpty ? "" : " in \($0.path)"). The step's code, as planned:\n```tsx\n\($0.code)\n```\n" } ?? ""
+        return """
+            The attached image is a screenshot of my editor during the interview. I am working on this task.
+            Requirements:
+            \(requirements)
+            Steps:
+            \(steps)
+            \(current)
+            Compare what the screenshot shows with the step and the requirements. Reply with exactly these sections, \
+            with these exact headings, and nothing else:
+            ## File
+            the file shown in the tab, or unknown
+            ## Done
+            bullets: what is already right
+            ## Differs
+            bullets: where it is different from the plan but works the same, or none
+            ## Missing
+            bullets: what is missing or wrong, including any error message on the screen and its cause, or none
+            ## Fix
+            a small fenced code block that fixes the most important problem, or the word none
+            ## Requirements met
+            the numbers of the requirements the visible code already meets, like 1, 3, or none
+            ## Ahead
+            the number of the last step whose work is already in this code, or none
+            Only judge what you can read; if part of the code is cut off, say so under Missing.
+            """
+    }
+
+    /// A further screen of the task: more requirements, starter code, an error.
+    static func taskAddRequest(plan: TaskPlan) -> String {
+        let requirements = plan.understood.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        return """
+            The attached image is another screen of the same task: more requirements, starter code or an error. \
+            The requirements so far:
+            \(requirements)
+            Reply with exactly these sections, with these exact headings, and nothing else:
+            ## New requirements
+            bullets: requirements or constraints on this screen that are not in the list yet, or none
+            ## Notes
+            one or two bullets about anything else important on this screen, such as an error and its cause, or none
+            """
+    }
+
+    /// Several files seen one at a time, checked against each other.
+    static func taskWiringRequest(plan: TaskPlan, files: [String]) -> String {
+        """
+        The attached images are different files of my project, in this order: \(files.joined(separator: ", ")). \
+        Check that they fit together: imports and exports (named or default), names, props and their types, and file \
+        paths. Reply with exactly this section and nothing else:
+        ## Wiring
+        bullets: only the mismatches, each with its one-line fix; do not list anything that matches; if everything fits, the single word ok
+        """
+    }
+
+    static func checkChatArguments() -> [String] {
+        ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+         "--model", "sonnet", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+         "--no-session-persistence", "--system-prompt", taskRole]
+    }
+
+    /// A quick process for looking at the editor: each question carries everything it needs, so it can be reused.
+    @MainActor static func checkChat() -> ClaudeChat {
+        ClaudeChat(executable: binary, arguments: checkChatArguments(), cwd: NSTemporaryDirectory(),
+                   environment: quietEnvironment, timeout: 90)
+    }
+
     /// Given to a fresh process that has to carry on a task another process started.
     static func taskResume(plan: String, written: [String]) -> String {
         "Earlier in this conversation you planned this task:\n\(plan)\n\nThe steps written so far:\n"

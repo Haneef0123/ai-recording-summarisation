@@ -142,6 +142,18 @@ final class PanelSnapshotTests: XCTestCase {
         answer.loading = true; answer.text = ""
         waiting.cards = [answer]
         waiting.task?.interruption = answer.id
+        let checked = task(current: 0, code: 3)
+        checked.task?.lastCheck = CheckResult.parse(CheckResultTests.reply, step: 0)
+        checked.task?.met = [1, 2]
+        checked.task?.seenFiles = ["src/StarRating.tsx", "src/App.tsx"]
+        checked.task?.wiring = ["App imports { StarRating } but it is a default export."]
+        checked.notice = "Requirements updated: 1 added."
+        let looking = task(current: 1, code: 3)
+        looking.task?.lookingAt = "Checking your code"
+        for (name, session) in [("task-checked", checked), ("task-looking", looking)] {
+            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 980, width: 410)
+            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 980, width: 410)
+        }
         for (name, session) in [("task-step", task(current: 1, code: 3)), ("task-writing", writing), ("task-failed", failed),
                                 ("task-wrap", wrap), ("task-interruption", interrupted), ("task-asking", waiting)] {
             try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 860, width: 410)

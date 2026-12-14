@@ -514,7 +514,7 @@ struct PanelView: View {
                 Text("See-through \u{00B7} \(Int((1 - session.opacity) * 100))%").font(Theme.bodyXSRegular)
                 Slider(value: $session.opacity, in: 0.4...1)
             }
-            Text("Keys when this panel is focused: \u{2193} \u{2191} move along the script, \u{2190} \u{2192} browse answers, 1\u{2013}9 pick, N newest, P pin, C copy the script, K copy the code, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2303}\u{2325}V answer the copied question, \u{2303}\u{2325}W answer the front window (add \u{21E7} to collect screens first), \u{2303}\u{2325}K start live coding on a build the card offers (\u{2303}\u{2325}] done, next and \u{2303}\u{2325}[ back, during a task), \u{2325}Space mute mic.")
+            Text("Keys when this panel is focused: \u{2193} \u{2191} move along the script, \u{2190} \u{2192} browse answers, 1\u{2013}9 pick, N newest, P pin, C copy the script, K copy the code, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2303}\u{2325}V answer the copied question, \u{2303}\u{2325}W answer the front window (add \u{21E7} to collect screens first), \u{2303}\u{2325}K start live coding on a build the card offers (during a task: \u{2303}\u{2325}] done, next, \u{2303}\u{2325}[ back, \u{2303}\u{2325}W check my code, \u{2303}\u{2325}\u{21E7}W add a screen), \u{2325}Space mute mic.")
                 .font(Theme.bodyXSRegular).foregroundStyle(Theme.textSecondary)
         }
         .font(Theme.bodySRegular)

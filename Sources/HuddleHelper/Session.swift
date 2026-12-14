@@ -249,9 +249,13 @@ final class Session {
     /// Reads the front window (a question or task on a page or in the chat). `add` only puts the screen in the
     /// tray; otherwise the tray and this screen are answered together. Pictures go to Claude and are not kept.
     func askFromScreen(add: Bool = false) async {
+        if task != nil {  // during a task the same keys look at your editor
+            if add { await addToTask() } else { await checkMyCode() }
+            return
+        }
         guard add || !explaining else { return }
         do {
-            let png = try await WindowShot.capture()
+            let png = try await grabWindow()
             if add {
                 if addToTray(png) { wake() } else { notice = "The tray is full (\(Session.trayLimit) screens). Press the camera button to answer them." }
             } else {
@@ -377,17 +381,97 @@ final class Session {
         }
     }
 
-    /// Done, next. A live answer shown over the task is put away first.
+    /// Done, next. A live answer or a check shown over the task is put away first.
     func nextStep() {
         guard task != nil else { return }
         if task?.interruption != nil { task?.interruption = nil; return }
+        if task?.lastCheck != nil { task?.lastCheck = nil; return }
         task?.advance()
     }
 
     func previousStep() {
         guard task != nil else { return }
         if task?.interruption != nil { task?.interruption = nil; return }
+        if task?.lastCheck != nil { task?.lastCheck = nil; return }
         task?.back()
+    }
+
+    // MARK: Looking at the candidate's editor during a task
+
+    /// How the front window is captured; tests give it a fixed picture.
+    @ObservationIgnored var grabWindow: () async throws -> Data = { try await WindowShot.capture() }
+    @ObservationIgnored private var seenImages: [String: Data] = [:]  // a file's last screenshot, memory only
+    private(set) var checkBusy = false
+
+    func dismissCheck() { task?.lastCheck = nil }
+    func jumpAhead() { task?.jumpAhead() }
+
+    private func look(_ what: String, _ work: (TaskState) async throws -> Void) async {
+        guard let state = task else { return }
+        guard !checkBusy else { notice = "Already looking at your screen."; return }
+        checkBusy = true
+        task?.lookingAt = what
+        defer { checkBusy = false; task?.lookingAt = nil }
+        do { try await work(state) } catch { notice = error.localizedDescription }
+    }
+
+    /// Reads the editor tab on screen and compares it with the step and the requirements.
+    func checkMyCode() async {
+        await look("Checking your code") { state in
+            let png = try await grabWindow()
+            let step = min(state.current, max(0, state.plan.steps.count - 1))
+            let raw = try await lane.check(Claude.taskCheckRequest(plan: state.plan, step: step), images: [png])
+            guard task != nil else { return }
+            let result = CheckResult.parse(raw, step: step)
+            guard result != CheckResult(step: step, time: result.time) else {
+                notice = "Could not read that screen. Bring the editor to the front and try again."
+                return
+            }
+            let name = result.file.isEmpty ? "tab \(seenImages.count + 1)" : result.file
+            remember(name, png)
+            task?.lastCheck = result
+            task?.checks.append(result)
+            task?.met.formUnion(result.met)
+            wake()
+        }
+    }
+
+    /// A further screen of the task joins it: new requirements are added to the list.
+    func addToTask() async {
+        await look("Adding this screen") { state in
+            let png = try await grabWindow()
+            let added = AddedScreen.parse(try await lane.check(Claude.taskAddRequest(plan: state.plan), images: [png]))
+            guard task != nil else { return }
+            let known = Set((task?.plan.understood ?? []).map { $0.lowercased() })
+            let fresh = added.requirements.filter { !known.contains($0.lowercased()) }
+            task?.plan.understood.append(contentsOf: fresh)
+            task?.screenNotes.append(contentsOf: added.notes)
+            notice = fresh.isEmpty ? "Nothing new on that screen." : "Requirements updated: \(fresh.count) added."
+            wake()
+        }
+    }
+
+    /// The files looked at so far, compared with each other.
+    func checkWiring() async {
+        guard let state = task, state.seenFiles.count >= 2 else {
+            notice = "Check at least two files first, one at a time."
+            return
+        }
+        await look("Checking how the files fit") { state in
+            let files = state.seenFiles
+            let images = files.compactMap { seenImages[$0] }
+            let raw = try await lane.check(Claude.taskWiringRequest(plan: state.plan, files: files), images: images, fresh: true)
+            guard task != nil else { return }
+            let items = (TaskPlan.sections(raw).first { $0.0 == "wiring" }?.1 ?? []).map(TaskPlan.clean).filter { !$0.isEmpty }
+            task?.wiring = items.map { $0.lowercased() } == ["ok"] ? [] : items
+        }
+    }
+
+    /// Keeps a file's screenshot for the wiring check, at most four files.
+    private func remember(_ name: String, _ png: Data) {
+        seenImages[name] = png
+        if task?.seenFiles.contains(name) == false { task?.seenFiles.append(name) }
+        while (task?.seenFiles.count ?? 0) > 4, let oldest = task?.seenFiles.removeFirst() { seenImages[oldest] = nil }
     }
 
     func putAwayInterruption() { task?.interruption = nil }
@@ -402,6 +486,7 @@ final class Session {
             explanations.append(Explanation(time: Date(), question: "Solution: \(state.label)", answer: state.plan.solutionForNotes))
         }
         task = nil
+        seenImages = [:]
         taskBusy = false
     }
 
