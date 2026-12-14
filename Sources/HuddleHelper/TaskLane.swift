@@ -23,10 +23,21 @@ final class TaskLane {
         catch { return try await ask(prompt, images) }
     }
 
-    /// Stage 2, in the same process, so it knows the plan.
-    func solve() async throws -> String {
-        guard let chat, chat.alive else { throw ChatError.dead }
-        return try await chat.ask(Claude.taskSolveRequest)
+    /// One step. If the process is gone or fails, a fresh one is told the plan and the steps written so far
+    /// (`context`) and asked once.
+    func solveStep(_ number: Int, of total: Int, title: String, path: String, context: @autoclosure () -> String) async throws -> String {
+        try await carryOn(Claude.taskStepRequest(number: number, total: total, title: title, path: path), context: context())
+    }
+
+    func wrapUp(context: @autoclosure () -> String) async throws -> String {
+        try await carryOn(Claude.taskWrapUpRequest, context: context())
+    }
+
+    private func carryOn(_ request: String, context: String) async throws -> String {
+        if let chat, chat.alive {
+            do { return try await chat.ask(request) } catch {}
+        }
+        return try await ask(context + "\n\n" + request, [])
     }
 
     private func ask(_ prompt: String, _ images: [Data]) async throws -> String {

@@ -62,6 +62,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var panelCollapsed = false
     private var expandedHeight: CGFloat = 340  // what the bar returns to; follows any resize you made
     private static let stripHeight: CGFloat = 44
+    private var panelDocked = false
+    private var barFrame: NSRect?  // where the bar was before a task moved it to the right-hand column
+
+    /// The right-hand column for a task: full height of the usable screen, on its right edge.
+    static func dockFrame(in area: NSRect, width: CGFloat = 410) -> NSRect {
+        NSRect(x: area.maxX - width - 12, y: area.minY + 12, width: width, height: max(400, area.height - 24))
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)  // menu bar only, no Dock icon
@@ -106,7 +113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case 4: await self.session.askFromClipboard()
             case 5: await self.session.askFromScreen()
             case 6: await self.session.askFromScreen(add: true)
-            case 7: await self.session.planBuild()
+            case 7: await self.session.startLiveCoding()
+            case 8: self.session.nextStep()
+            case 9: self.session.previousStep()
             default: await self.session.explain()
             }
         } }
@@ -115,7 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         register(kVK_Space, id: 3, modifiers: optionKey)  // Option+Space mutes the mic
         register(kVK_ANSI_V, id: 4)  // Ctrl+Option+V answers the question on the clipboard
         register(kVK_ANSI_W, id: 5)  // Ctrl+Option+W answers what the front window shows
-        register(kVK_ANSI_K, id: 7)  // Ctrl+Option+K plans the build the card is offering
+        register(kVK_ANSI_K, id: 7)  // Ctrl+Option+K starts live coding on the build the card is offering
+        register(kVK_ANSI_RightBracket, id: 8)  // Ctrl+Option+] is Done, next
+        register(kVK_ANSI_LeftBracket, id: 9)  // Ctrl+Option+[ goes back a step
         register(kVK_ANSI_W, id: 6, modifiers: controlKey | optionKey | shiftKey)  // plus Shift only adds the screen to the tray
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
@@ -172,8 +183,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.setFrame(frame, display: true, animate: true)
     }
 
+    /// A task moves the panel to a column on the right edge, and the bar comes back where it was when the task ends.
+    private func applyDock() {
+        let docked = session.task != nil
+        guard docked != panelDocked else { return }
+        panelDocked = docked
+        if docked {
+            barFrame = panel.frame
+            panel.minSize = NSSize(width: 380, height: 400)
+            if let area = (panel.screen ?? NSScreen.main)?.visibleFrame {
+                panel.setFrame(Self.dockFrame(in: area), display: true, animate: true)
+            }
+        } else {
+            panel.minSize = NSSize(width: 720, height: 240)
+            if let frame = barFrame { panel.setFrame(frame, display: true, animate: true) }
+        }
+    }
+
     private func refresh() {
         applyCollapse()
+        applyDock()
         panel.sharingType = session.hideFromShare ? .none : .readOnly
         for window in NSApp.windows { ShareHiding.apply(window, hide: session.hideFromShare, panel: panel) }
         panel.appearance = session.look == .system ? nil : NSAppearance(named: session.look == .dark ? .darkAqua : .aqua)

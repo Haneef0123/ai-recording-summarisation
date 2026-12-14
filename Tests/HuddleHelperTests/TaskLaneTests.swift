@@ -11,12 +11,39 @@ final class TaskLaneTests: XCTestCase {
                    environment: ProcessInfo.processInfo.environment, timeout: timeout)
     }
 
-    func testThePlanAndTheSolutionAreTwoQuestionsInOneProcess() async throws {
+    func testThePlanAndEachStepAreQuestionsInOneProcess() async throws {
         let lane = TaskLane(make: { self.chat(self.counter) })
         let plan = try await lane.plan(task: "Build a search box", images: [])
-        let solution = try await lane.solve()
-        XCTAssertEqual([plan, solution], ["reply 1", "reply 2"])
+        let one = try await lane.solveStep(1, of: 2, title: "A", path: "a.ts", context: "unused")
+        let two = try await lane.solveStep(2, of: 2, title: "B", path: "b.ts", context: "unused")
+        let end = try await lane.wrapUp(context: "unused")
+        XCTAssertEqual([plan, one, two, end], ["reply 1", "reply 2", "reply 3", "reply 4"])  // one process counted all four
         lane.stop()
+    }
+
+    private let sayWhatItWasGiven = #"while IFS= read -r line; do case "$line" in *"Earlier in this conversation"*) r=with-context;; *) r=plain;; esac; printf '{"type":"result","is_error":false,"result":"%s"}\n' $r; done"#
+
+    func testAStepAfterTheProcessDiedIsGivenTheContextOnAFreshOne() async throws {
+        var made = 0
+        let first = #"read line; printf '{"type":"result","is_error":false,"result":"plan"}\n'; read line; exit 0"#
+        let lane = TaskLane(make: { made += 1; return self.chat(made == 1 ? first : self.sayWhatItWasGiven) })
+        _ = try await lane.plan(task: "x", images: [])
+        let step = try await lane.solveStep(1, of: 1, title: "A", path: "a.ts", context: "Earlier in this conversation you planned it")
+        XCTAssertEqual(step, "with-context")
+        XCTAssertEqual(made, 2)
+        lane.stop()
+    }
+
+    func testAStepWithNoProcessAtAllStartsOneWithTheContext() async throws {
+        let lane = TaskLane(make: { self.chat(self.sayWhatItWasGiven) })
+        let step = try await lane.solveStep(2, of: 3, title: "B", path: "b.ts", context: "Earlier in this conversation you planned it")
+        XCTAssertEqual(step, "with-context")
+        lane.stop()
+    }
+
+    func testAStepThatStillFailsIsReported() async {
+        let lane = TaskLane(make: { self.chat("read line; exit 0") })
+        do { _ = try await lane.solveStep(1, of: 1, title: "A", path: "", context: "c"); XCTFail("should throw") } catch {}
     }
 
     func testANewTaskGetsAFreshProcess() async throws {
@@ -41,11 +68,6 @@ final class TaskLaneTests: XCTestCase {
         let lane = TaskLane(make: { made += 1; return self.chat("read line; exit 0") })
         do { _ = try await lane.plan(task: "x", images: []); XCTFail("should throw") } catch {}
         XCTAssertEqual(made, 2)  // one retry, not more
-    }
-
-    func testSolvingBeforePlanningFails() async {
-        let lane = TaskLane(make: { self.chat(self.counter) })
-        do { _ = try await lane.solve(); XCTFail("should throw") } catch ChatError.dead {} catch { XCTFail("\(error)") }
     }
 
     func testTheLaneUsesTheStrongerModelAtHighEffortWithNoTools() {

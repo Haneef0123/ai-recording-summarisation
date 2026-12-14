@@ -22,9 +22,15 @@ struct TaskPlan: Equatable {
     var check: [String] = []
     var talkTrack: [String] = []
     var rawPlan = ""
-    var rawSolution = ""
 
     var hasSolution: Bool { steps.contains { !$0.code.isEmpty } }
+
+    /// The code of the steps before `index`, as the lane was asked to write it, for a fresh process to carry on from.
+    func written(before index: Int) -> [String] {
+        steps.prefix(index).enumerated().filter { !$0.element.code.isEmpty }.map { i, s in
+            "### \(i + 1). \(s.title)\npath: \(s.path)\n```tsx\n\(s.code)\n```"
+        }
+    }
 
     // MARK: Reading
 
@@ -54,32 +60,29 @@ struct TaskPlan: Equatable {
         return plan
     }
 
-    /// Stage 2: `### N. title` blocks (path, a fenced code block, a Say line), then `## Check` and `## Talk track`.
-    mutating func applySolution(_ text: String) {
-        rawSolution = text
-        var current = -1
+    /// One step written on its own. The reply may carry a `### N.` heading, which is ignored.
+    mutating func applyStep(_ index: Int, _ text: String) {
+        guard steps.indices.contains(index) else { return }
         var inFence = false
         var code: [String] = []
         for raw in text.components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```") {
-                if inFence, current >= 0 { steps[current].code = code.joined(separator: "\n"); code = [] }
+                if inFence { steps[index].code = code.joined(separator: "\n"); code = [] }
                 inFence.toggle()
             } else if inFence {
                 code.append(raw)
-            } else if line.hasPrefix("### ") {
-                let heading = String(line.dropFirst(4)).replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
-                let number = Int(heading.prefix { $0.isNumber })  // read before the number is taken off the title
-                let title = heading.replacingOccurrences(of: "^\\d+[.)]?\\s*", with: "", options: .regularExpression)
-                if let n = number, n >= 1, n <= steps.count { current = n - 1 }
-                else { steps.append(TaskStep(title: title)); current = steps.count - 1 }
-            } else if current >= 0, line.lowercased().hasPrefix("path:") {
-                steps[current].path = line.dropFirst(5).trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "`")))
-            } else if current >= 0, line.lowercased().hasPrefix("say:") {
-                steps[current].say = TaskPlan.clean(String(line.dropFirst(4)))
+            } else if line.lowercased().hasPrefix("path:") {
+                steps[index].path = line.dropFirst(5).trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "`")))
+            } else if line.lowercased().hasPrefix("say:") {
+                steps[index].say = TaskPlan.clean(String(line.dropFirst(4)))
                     .trimmingCharacters(in: CharacterSet(charactersIn: "\"\u{201C}\u{201D}"))
             }
         }
+    }
+
+    /// The `## Check` and `## Talk track` that close a solution written step by step.
+    mutating func applyWrapUp(_ text: String) {
         for (title, lines) in TaskPlan.sections(text) {
             let items = lines.map(TaskPlan.clean).filter { !$0.isEmpty }
             if title == "check" { check = items }
@@ -99,14 +102,15 @@ struct TaskPlan: Equatable {
         return "**Key points**\n" + points.joined(separator: "\n") + "\n**Say it**\n" + say
     }
 
-    /// All the step code in one block, each part headed by its file, and the talk track as the script.
-    var solutionCardText: String {
-        guard hasSolution else { return rawSolution }
-        let blocks = steps.enumerated().filter { !$0.element.code.isEmpty }.map { i, s in
-            "// \(i + 1). \(s.title)" + (s.path.isEmpty ? "" : " · \(s.path)") + "\n" + s.code
+    /// The finished solution for the saved notes: every step with its file and code, the checks and the talk track.
+    var solutionForNotes: String {
+        var parts = steps.enumerated().filter { !$0.element.code.isEmpty }.map { i, s in
+            "##### \(i + 1). \(s.title)\n" + (s.path.isEmpty ? "" : "path: \(s.path)\n") + "```tsx\n\(s.code)\n```"
+                + (s.say.isEmpty ? "" : "\nSay: \(s.say)")
         }
-        let say = talkTrack.isEmpty ? steps.map(\.say).filter { !$0.isEmpty }.joined(separator: " ") : talkTrack.joined(separator: " ")
-        return "**Code**\n```javascript\n" + blocks.joined(separator: "\n\n") + "\n```\n**Say it**\n" + say
+        if !check.isEmpty { parts.append("#### Check\n" + check.map { "- " + $0 }.joined(separator: "\n")) }
+        if !talkTrack.isEmpty { parts.append("#### Talk track\n" + talkTrack.map { "- " + $0 }.joined(separator: "\n")) }
+        return parts.joined(separator: "\n\n")
     }
 
     // MARK: Helpers

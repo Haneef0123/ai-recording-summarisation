@@ -64,22 +64,35 @@ enum Claude {
             """
     }
 
-    static let taskSolveRequest = """
-        Now write the solution, step by step. For each step in your plan, in order, reply with:
-        ### N. title
+    /// One step of the plan, written on its own, so the first step is ready in seconds and the rest are written
+    /// while the candidate works.
+    static func taskStepRequest(number: Int, total: Int, title: String, path: String) -> String {
+        """
+        Now write step \(number) of \(total) only: "\(title)"\(path.isEmpty ? "" : " in \(path)"). Reply with exactly:
+        ### \(number). \(title)
         path: the file
         ```tsx
         the code for this step
         ```
         Say: one first-person sentence for this step
-        Keep each step's code short enough to type in a minute or two and leave out comments that do not help. \
-        Together the steps must give a complete, working solution that meets every must-have requirement, using \
-        the exact names and signatures from the task. Then add:
+        Keep the code short enough to type in a minute or two and leave out comments that do not help. It must \
+        work together with the code of the earlier steps, with the same names.
+        """
+    }
+
+    static let taskWrapUpRequest = """
+        The steps are written. Now add these two sections, with these exact headings, and nothing else:
         ## Check
         3 to 6 bullets: edge cases to test and quick tests to run
         ## Talk track
         4 to 6 short first-person sentences to say while writing it.
         """
+
+    /// Given to a fresh process that has to carry on a task another process started.
+    static func taskResume(plan: String, written: [String]) -> String {
+        "Earlier in this conversation you planned this task:\n\(plan)\n\nThe steps written so far:\n"
+            + (written.isEmpty ? "none yet" : written.joined(separator: "\n\n"))
+    }
 
     static func taskChatArguments() -> [String] {
         ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",

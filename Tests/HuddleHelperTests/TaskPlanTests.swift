@@ -33,7 +33,7 @@ final class TaskPlanTests: XCTestCase {
         "So I'll build a search box with a 300 ms debounce. Can I change api.ts? And should an empty input close the list?"
         """
 
-    static let stage2 = """
+    static let step1 = """
         ### 1. Debounce hook
         path: src/hooks/useDebounce.ts
         ```tsx
@@ -43,20 +43,10 @@ final class TaskPlanTests: XCTestCase {
         }
         ```
         Say: "The timer is cleared on every change."
-
-        ### 2. Component
-        path: src/components/Autocomplete.tsx
-        ```tsx
-        export function Autocomplete() { return null; }
-        ```
-        Say: "One component owns the input and the list."
-
-        ### 4. A step the plan did not list
-        path: src/extra.ts
-        ```tsx
-        export const x = 1;
-        ```
-
+        """
+    static let step2 = "path: src/components/Autocomplete.tsx\n```tsx\nexport function Autocomplete() { return null; }\n```\nSay: One component owns the input and the list."
+    static let step3 = "### 3. Wire into app\npath: src/App.tsx\n```tsx\nexport default function App() { return <Autocomplete />; }\n```\nSay: \"It is mounted once.\""
+    static let wrapUp = """
         ## Check
         - Type ap fast, see one request.
         - Press Escape, the list closes.
@@ -86,21 +76,6 @@ final class TaskPlanTests: XCTestCase {
         XCTAssertEqual(TaskPlan.parse("## Unclear\nnone\n\n## Steps\n1. A | a.ts | x").unclear, [])
     }
 
-    func testTheSolutionFillsTheStepsByNumber() {
-        var plan = TaskPlan.parse(Self.stage1)
-        plan.applySolution(Self.stage2)
-        XCTAssertTrue(plan.hasSolution)
-        XCTAssertTrue(plan.steps[0].code.contains("useDebounce<T>"))
-        XCTAssertTrue(plan.steps[0].code.contains("## not a heading"))  // a heading inside a fence is code
-        XCTAssertEqual(plan.steps[0].say, "The timer is cleared on every change.")
-        XCTAssertEqual(plan.steps[1].path, "src/components/Autocomplete.tsx")
-        XCTAssertEqual(plan.steps[2].code, "")  // the plan's third step got no code
-        XCTAssertEqual(plan.steps.count, 4)  // a step the plan did not list is added
-        XCTAssertEqual(plan.steps[3].path, "src/extra.ts")
-        XCTAssertEqual(plan.check.count, 2)
-        XCTAssertEqual(plan.talkTrack, ["I'll split this into a hook and a component.", "Focus never leaves the input."])
-    }
-
     func testThePlanShowsAsKeyPointsAndAScript() {
         var plan = TaskPlan.parse(Self.stage1)
         let parts = AnswerParts.parse(plan.planCardText)
@@ -114,17 +89,60 @@ final class TaskPlanTests: XCTestCase {
         XCTAssertTrue(AnswerParts.parse(plan.planCardText).keyPoints.contains("and 1 more step"))
     }
 
-    func testTheSolutionShowsAsOneCodeBlockAndATalkTrack() {
+    func testOneStepFillsItsCodePathAndSayLine() {
         var plan = TaskPlan.parse(Self.stage1)
-        plan.applySolution(Self.stage2)
-        let parts = AnswerParts.parse(plan.solutionCardText)
-        XCTAssertTrue(parts.code?.contains("// 1. Debounce hook · src/hooks/useDebounce.ts") == true)
-        XCTAssertTrue(parts.code?.contains("export const x = 1;") == true)
-        XCTAssertEqual(parts.script.count, 2)
+        plan.applyStep(0, Self.step1)
+        XCTAssertTrue(plan.hasSolution)
+        XCTAssertTrue(plan.steps[0].code.contains("useDebounce<T>"))
+        XCTAssertTrue(plan.steps[0].code.contains("## not a heading"))  // a heading inside a fence is code
+        XCTAssertEqual(plan.steps[0].say, "The timer is cleared on every change.")
+        XCTAssertEqual(plan.steps[1].code, "")  // the others are untouched
+    }
+
+    func testAStepWithoutItsHeadingOrWithAnotherNumberStillGoesToTheStepAskedFor() {
+        var plan = TaskPlan.parse(Self.stage1)
+        plan.applyStep(1, Self.step2)
+        XCTAssertEqual(plan.steps[1].path, "src/components/Autocomplete.tsx")
+        XCTAssertEqual(plan.steps[1].say, "One component owns the input and the list.")
+        plan.applyStep(2, Self.step3.replacingOccurrences(of: "### 3.", with: "### 9."))
+        XCTAssertTrue(plan.steps[2].code.contains("<Autocomplete />"))
+        XCTAssertEqual(plan.steps.count, 3)  // no step was added
+        plan.applyStep(7, Self.step1)  // out of range is ignored
+        XCTAssertEqual(plan.steps.count, 3)
+    }
+
+    func testTheWrapUpGivesTheChecksAndTheTalkTrack() {
+        var plan = TaskPlan.parse(Self.stage1)
+        plan.applyWrapUp(Self.wrapUp)
+        XCTAssertEqual(plan.check.count, 2)
+        XCTAssertEqual(plan.talkTrack, ["I'll split this into a hook and a component.", "Focus never leaves the input."])
+    }
+
+    func testAFreshProcessIsGivenTheStepsWrittenBeforeTheOneAskedFor() {
+        var plan = TaskPlan.parse(Self.stage1)
+        plan.applyStep(0, Self.step1)
+        plan.applyStep(1, Self.step2)
+        XCTAssertEqual(plan.written(before: 0), [])
+        XCTAssertEqual(plan.written(before: 2).count, 2)
+        XCTAssertTrue(plan.written(before: 2)[0].hasPrefix("### 1. Debounce hook\npath: src/hooks/useDebounce.ts"))
+    }
+
+    func testTheFinishedSolutionForTheNotesHasEveryWrittenStepAndTheEnding() {
+        var plan = TaskPlan.parse(Self.stage1)
+        plan.applyStep(0, Self.step1)
+        plan.applyStep(2, Self.step3)
+        plan.applyWrapUp(Self.wrapUp)
+        let notes = plan.solutionForNotes
+        XCTAssertTrue(notes.contains("##### 1. Debounce hook"))
+        XCTAssertFalse(notes.contains("##### 2."), "a step that was never written is left out")
+        XCTAssertTrue(notes.contains("##### 3. Wire into app"))
+        XCTAssertTrue(notes.contains("#### Check"))
+        XCTAssertTrue(notes.contains("#### Talk track"))
+        XCTAssertFalse(notes.contains("\n## "))
     }
 
     func testTheNotesGetHeadingsTwoLevelsDownExceptInCode() {
-        let notes = TaskPlan.forNotes(Self.stage1 + "\n" + Self.stage2)
+        let notes = TaskPlan.forNotes(Self.stage1 + "\n" + Self.step1 + "\n" + Self.wrapUp)
         XCTAssertTrue(notes.contains("#### Understood"))
         XCTAssertTrue(notes.contains("##### 1. Debounce hook"))
         XCTAssertTrue(notes.contains("#### Talk track"))
@@ -140,7 +158,7 @@ final class TaskPlanTests: XCTestCase {
         let odd = "I could not do that.\nSorry."
         XCTAssertEqual(TaskPlan.parse(odd).planCardText, odd)
         var plan = TaskPlan()
-        plan.applySolution(odd)
-        XCTAssertEqual(plan.solutionCardText, odd)
+        plan.applyStep(0, odd)
+        XCTAssertFalse(plan.hasSolution)
     }
 }

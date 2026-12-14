@@ -81,14 +81,14 @@ final class Session {
         restartCollapseTimer(extra: extra)
     }
 
-    func collapse() { if running { collapsed = true } }
+    func collapse() { if running, task == nil { collapsed = true } }
 
     private func restartCollapseTimer(extra: Double = 0) {
         collapseTask?.cancel()
         guard running, autoCollapse, !collapsed else { return }
         collapseTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64((collapseAfter + extra) * 1_000_000_000))
-            guard !Task.isCancelled, !holdOpen, viewingID == nil, pendingQuestion.isEmpty, !explaining else { return }
+            guard !Task.isCancelled, !holdOpen, viewingID == nil, pendingQuestion.isEmpty, !explaining, task == nil else { return }
             collapsed = true
         }
     }
@@ -177,6 +177,7 @@ final class Session {
         pendingQuestion = ""
         clearTray()
         retained = [:]
+        endTask()
         lane.stop()
         chat?.stop()
         chat = nil
@@ -286,46 +287,122 @@ final class Session {
 
     /// The task lane: its own Claude process, so spoken questions are still answered while a task is worked out.
     @ObservationIgnored var lane = TaskLane()
-    private(set) var taskBusy = false
-    private(set) var taskPlan: TaskPlan?
+    private(set) var taskBusy = false  // the lane is planning or writing
+    var task: TaskState?  // set while a build task is being worked through; relaxed for tests
+    @ObservationIgnored var stepRunner: Task<Void, Never>?
 
-    /// Plans, then solves, the build task of the card shown (or else the newest card that offers one). The plan comes
-    /// back in about 15 s and the solution in about 90 s, each as a card of its own. If either fails, the strip comes back.
-    func planBuild() async {
-        guard !taskBusy else { notice = "A task is already being worked on."; return }
+    /// Plans the build task of the card shown (or else the newest card that offers one), about 20 s, then opens the
+    /// task in the column and writes its steps one after another in the background. If the plan fails, the strip comes back.
+    func startLiveCoding() async {
+        guard !taskBusy, task == nil else { notice = "A task is already being worked on."; return }
         guard let card = [shown].compactMap({ $0 }).filter({ offersPlan($0) }).first ?? cards.last(where: { offersPlan($0) }),
-              let task = retained[card.id] else {
-            notice = "No build task to plan. Ask about it first, or capture the screens again."
+              let source = retained[card.id] else {
+            notice = "No build task to start. Ask about it first, or capture the screens again."
             return
         }
         dismissPlan(card.id)
         taskBusy = true
-        defer { taskBusy = false }
-        let label = task.images.isEmpty ? String(task.question.prefix(60))
-            : task.images.count == 1 ? "From screenshot" : "From \(task.images.count) screenshots"
+        let label = source.images.isEmpty ? String(source.question.prefix(60))
+            : source.images.count == 1 ? "From screenshot" : "From \(source.images.count) screenshots"
         let planID = addTaskCard("Plan \u{00B7} \(label)")
-        func again() { if let i = cards.firstIndex(where: { $0.id == card.id }) { cards[i].planDismissed = false } }
         do {
-            let raw = try await lane.plan(task: task.images.isEmpty ? task.question : nil, images: task.images)
-            var plan = TaskPlan.parse(raw)
-            taskPlan = plan
+            let raw = try await lane.plan(task: source.images.isEmpty ? source.question : nil, images: source.images)
+            let plan = TaskPlan.parse(raw)
             finishTaskCard(planID, text: plan.planCardText)
             explanations.append(Explanation(time: Date(), question: "Plan: \(label)", answer: TaskPlan.forNotes(raw)))
-            let solutionID = addTaskCard("Solution \u{00B7} \(label)")
-            do {
-                let solution = try await lane.solve()
-                plan.applySolution(solution)
-                taskPlan = plan
-                finishTaskCard(solutionID, text: plan.solutionCardText)
-                explanations.append(Explanation(time: Date(), question: "Solution: \(label)", answer: TaskPlan.forNotes(solution)))
-            } catch {
-                finishTaskCard(solutionID, text: "Claude failed: \(error.localizedDescription)")
-                again()
-            }
+            guard !plan.steps.isEmpty else { taskBusy = false; return }  // nothing to walk through: the plan card is all there is
+            task = TaskState(plan: plan, label: label, sourceCard: card.id)
+            wake()
+            stepRunner = Task { await writeSteps() }
         } catch {
             finishTaskCard(planID, text: "Claude failed: \(error.localizedDescription)")
-            again()
+            dismissPlanUndo(card.id)
+            taskBusy = false
         }
+    }
+
+    private func dismissPlanUndo(_ id: UUID) {
+        if let i = cards.firstIndex(where: { $0.id == id }) { cards[i].planDismissed = false }  // the strip comes back
+    }
+
+    /// Every step in order, then the checks and the talk track. The first is ready in seconds; the rest are written while
+    /// the candidate works.
+    private func writeSteps() async {
+        defer { taskBusy = false }
+        guard let total = task?.plan.steps.count else { return }
+        for i in 0..<total {
+            guard task != nil, !Task.isCancelled else { return }
+            await writeStep(i)
+        }
+        guard task != nil, !Task.isCancelled else { return }
+        await writeWrapUp()
+    }
+
+    private func writeStep(_ i: Int) async {
+        guard let plan = task?.plan, plan.steps.indices.contains(i) else { return }
+        let step = plan.steps[i]
+        task?.failed.remove(i)
+        do {
+            let text = try await lane.solveStep(i + 1, of: plan.steps.count, title: step.title, path: step.path,
+                                                context: Claude.taskResume(plan: plan.rawPlan, written: plan.written(before: i)))
+            guard task != nil else { return }
+            task?.plan.applyStep(i, text)
+            if task?.plan.steps[i].code.isEmpty ?? false { task?.failed.insert(i) }
+        } catch {
+            if task != nil { task?.failed.insert(i) }
+        }
+    }
+
+    private func writeWrapUp() async {
+        guard let plan = task?.plan else { return }
+        let n = plan.steps.count
+        task?.failed.remove(n)
+        do {
+            let text = try await lane.wrapUp(context: Claude.taskResume(plan: plan.rawPlan, written: plan.written(before: n)))
+            guard task != nil else { return }
+            task?.plan.applyWrapUp(text)
+            if !(task?.isReady(n) ?? true) { task?.failed.insert(n) }
+        } catch {
+            if task != nil { task?.failed.insert(n) }
+        }
+    }
+
+    /// Writes a page again after it failed.
+    func retry(_ page: Int) {
+        guard let state = task, !taskBusy, page <= state.plan.steps.count else { return }
+        taskBusy = true
+        stepRunner = Task {
+            if page < state.plan.steps.count { await writeStep(page) } else { await writeWrapUp() }
+            taskBusy = false
+        }
+    }
+
+    /// Done, next. A live answer shown over the task is put away first.
+    func nextStep() {
+        guard task != nil else { return }
+        if task?.interruption != nil { task?.interruption = nil; return }
+        task?.advance()
+    }
+
+    func previousStep() {
+        guard task != nil else { return }
+        if task?.interruption != nil { task?.interruption = nil; return }
+        task?.back()
+    }
+
+    func putAwayInterruption() { task?.interruption = nil }
+
+    /// Closes the task: what was written goes to the notes, and the bar comes back.
+    func endTask() {
+        guard let state = task else { return }
+        stepRunner?.cancel()
+        stepRunner = nil
+        lane.stop()
+        if state.plan.hasSolution {
+            explanations.append(Explanation(time: Date(), question: "Solution: \(state.label)", answer: state.plan.solutionForNotes))
+        }
+        task = nil
+        taskBusy = false
     }
 
     private func addTaskCard(_ question: String) -> UUID {
@@ -363,6 +440,7 @@ final class Session {
         let shown = q.count > 300 ? String(q.prefix(300)) + "\u{2026}" : q
         let card = AnswerCard(time: began, question: q.isEmpty ? "The last minute of the call" : shown)
         cards.append(card)
+        if task != nil { task?.interruption = card.id }  // a live answer while a task is open shows over it
         retain(card.id, question: q, images: images)
         if cards.count > 10 { cards.removeFirst(cards.count - 10) }
         wake()
