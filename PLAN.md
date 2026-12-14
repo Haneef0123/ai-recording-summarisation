@@ -1,7 +1,6 @@
 # Huddle Helper: plan
 
-A small Mac app that helps you follow your lead's fast speech on Slack huddles about ui-pro-web-3.
-It shows live captions, explains what he just said using the repo, and writes a summary when the call ends.
+A small Mac app that helps you follow a fast call. It shows live captions, answers the questions the other person asks (as a senior front-end engineer, using notes about your own repos when a question is about them), and writes a summary when the call ends.
 
 Decided in the interview on 2026-11-17. Change a decision here first, then in the code.
 
@@ -13,18 +12,17 @@ Decided in the interview on 2026-11-17. Change a decision here first, then in th
 | Audio | **Them** = everything the Mac plays (the copy of the sound going to your AirPods). **Me** = the AirPods mic. You keep hearing the call as normal. |
 | Start/stop | Manual: a menu bar item, a panel button, and a global shortcut. |
 | Window | A menu bar app (no Dock icon, no window at launch). Its menu opens a small floating panel that stays on top of other windows; closing the panel only hides it, and Quit is in the menu. |
-| Explain | Claude gets the whole call so far and explains the latest part, or answers a question you type. It reads ui-pro-web-3 read-only (Read/Grep/Glob). |
-| Jargon | Captions stay raw. Claude fixes misheard repo terms when it explains or summarises. |
+| Explain | Claude answers the latest question, or one you type. (v1 explained the call from a code repo; that was removed, see "Changes".) |
+| Jargon | Captions stay raw. Claude fixes misheard technical terms when it answers or summarises. |
 | Claude | Your subscription through the `claude -p` CLI, model **Sonnet**. No API key. |
-| Summary | What was discussed, your action items, repo files/features mentioned, open questions. |
+| Summary | Questions asked, topics to revise, open points. |
 | Saving | One markdown file per call in `~/Documents/huddle-notes/`, named `YYYY-MM-DD HHmmss.md` (IST start time): IST times, transcript, explanations, summary. Audio is never written to disk. |
 | Stack | A native Swift (SwiftUI) package. Local whisper.cpp (`/opt/homebrew/bin/whisper-server`, 1.9.5) with this app's own copy of `ggml-large-v3-turbo-q5_0.bin`. |
-| Location | `~/Documents/work_folder/huddle-helper`, in its own git repo. No link to ui-pro-web-3 or project-brain. |
+| Location | `~/Documents/work_folder/huddle-helper`, in its own git repo. |
 | Consent | No reminder in the app. |
 
 Assumptions:
 - Everyone else in the huddle is labelled **Them**, because their voices all arrive mixed in Slack's output.
-- Claude reads ui-pro-web-3 as it is on disk, on whatever branch you have checked out.
 - Speech is transcribed on the Mac. Only the transcript text goes to Claude.
 
 ## How it works
@@ -34,7 +32,7 @@ Mac output (global Core Audio process tap) ──┐
                                              ├─ 16 kHz mono ─ chunker (pause or 6 s) ─ whisper-server ─ transcript lines
 AirPods mic (AVAudioEngine input) ───────────┘                                                         │
                                                                                                      panel captions
-Explain ────────── full transcript + optional question ── claude -p (Sonnet, cwd = ui-pro-web-3) ── answer in panel
+Question ───────── new lines of the call + the question ── long-running claude -p (Sonnet) ── answer in panel
 Stop ── full transcript + explanations ── claude -p (summary) ── ~/Documents/huddle-notes/YYYY-MM-DD HHmmss.md
 ```
 
@@ -42,12 +40,7 @@ Stop ── full transcript + explanations ── claude -p (summary) ── ~/D
 - **Mic:** the `AVAudioEngine` input node. It shares the AirPods mic with Slack.
 - **Chunker:** one per source. A chunk is cut at a 600 ms pause or at 6 s, whichever comes first. Silent chunks are dropped before whisper, which stops whisper from inventing "Thank you." on silence. Lines are ordered by the time each chunk started.
 - **whisper-server:** the app starts it as a child process on `127.0.0.1:8179`, stops it when the app quits, and posts each chunk as a WAV file to `/inference`.
-- **Claude call:**
-  ```
-  claude -p --model sonnet --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config \
-         --no-session-persistence --output-format text --append-system-prompt <role prompt>
-  ```
-  It runs with the working directory set to ui-pro-web-3, so it reads the repo's CLAUDE.md for context. `--setting-sources ""` skips the repo's hooks. Otherwise the ui-pro-web-3 Stop hook runs `npm run typecheck` (up to 120 s) after every answer.
+- **Claude call:** one long-running `claude -p --model sonnet --input-format stream-json --output-format stream-json --setting-sources "" --strict-mcp-config --no-session-persistence --system-prompt <role + repo notes + answer format>`. The summary is a one-shot `claude -p` with no tools. See "Changes" for the tools and the notes.
 
 ## Files
 
@@ -80,7 +73,7 @@ Shortcuts: ⌃⌥S toggles Start/Stop, ⌃⌥E runs Explain. Both can be changed
 1. **Scaffold:** set up `Package.swift`, `Info.plist`, `build.sh`, `.gitignore`, then `git init` and copy the model in. *Check:* the app launches and macOS asks for System Audio Recording and Microphone access.
 2. **Audio → text:** wire `AudioCapture` + `Chunker` + `Whisper` and print transcript lines to the console. *Check:* `say` played through the speakers comes out as Them and your voice as Me, within about 1 s of each chunk ending. `swift test` passes.
 3. **Panel:** build the floating panel with live captions, Start/Stop and the shortcuts. *Check:* the panel stays on top of VS Code and Slack, and the shortcuts work while another app has focus.
-4. **Explain:** connect `Claude.swift` to the button and the question box. *Check:* the answer names real ui-pro-web-3 files, no typecheck hook runs, and a typical answer takes 10–20 s.
+4. **Explain:** connect `Claude.swift` to the button and the question box. *Check:* an answer appears on the panel and a typical answer takes under 10 s.
 5. **Summary + notes:** on Stop, run the summary and write the markdown file. *Check:* the file has all four summary sections and the full transcript, and nothing audio-related is written to disk.
 6. **End-to-end:** run one real huddle with your lead. Note how long captions lag, how good the explanations are, and how much plan usage it takes.
 
@@ -91,7 +84,7 @@ These are not in v1: replay at slower speed, a jargon word list for whisper, aut
 ## Risks
 
 - **AirPods in call mode:** when Slack opens the AirPods mic, Bluetooth switches to a low-quality call profile. Captions may be less accurate. Step 0 checks this.
-- **Usage:** every Explain sends the whole call so far. A 1-hour call is about 13k tokens plus repo reads, so heavy use on long calls eats into your plan's limits.
+- **Usage:** each answer sends only the new lines of the call, plus the repo notes once per process (about 9k tokens for two repos).
 - **Shared output:** music or videos playing during the call end up in the transcript as **Them**.
 
 ## Changes since v1 (2026-12-13)
@@ -101,8 +94,8 @@ Decided later with the user; these replace the v1 rows above where they differ.
 | Area | Decision |
 |---|---|
 | Auto-answer | When the other person asks a question, answer without a button. Questions are found by word lists in `QuestionDetector`, answered after a short silence (0.6 s after "?", 1.5 s otherwise, 2.5 s if the line was cut mid-sentence). One auto answer at a time; a question during the 8 s cooldown is skipped. |
-| Interview mode | General senior front-end answers (React and TypeScript), no repo. Key points plus a Say it script. Sonnet (Haiku was about 1.3 s faster per answer: 1.7 s against 3.0 s in a 12-answer test). Summary at the end uses Sonnet. For a question that asks for code, a "Code" section (one JavaScript block, a complete solution) replaces the Key points and "Say it" walks through it; Claude decides from the question, and the prompt says never to include code otherwise. There is no "deeper answer" (it was built, then removed). |
-| Streaming | v1 left it out. Interview mode now keeps one long-running `claude -p` process (`ClaudeChat`) with stream-json input, which removes the CLI start-up from each answer. Words arrive at once at the end of an answer, not gradually. A failed or silent process falls back to a one-shot call. |
+| Answers | General senior front-end answers (React and TypeScript). Key points plus a Say it script. Sonnet (Haiku was about 1.3 s faster per answer: 1.7 s against 3.0 s in a 12-answer test). Summary at the end uses Sonnet. For a question that asks for code, a "Code" section (one JavaScript block, a complete solution) replaces the Key points and "Say it" walks through it; Claude decides from the question, and the prompt says never to include code otherwise. There is no "deeper answer" (it was built, then removed). |
+| Streaming | v1 left it out. The app now keeps one long-running `claude -p` process (`ClaudeChat`) with stream-json input, which removes the CLI start-up from each answer. Words arrive at once at the end of an answer, not gradually. A failed or silent process falls back to a one-shot call. |
 | Speed | The four env vars in `Claude.swift` (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_AUTOUPDATER`, `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`) cut about 3 s from each call. |
 | Mute | A button and ⌥Space drop what the microphone hears (`Me`). The call audio (`Them`) is not muted. |
 | Hide from share | Panel only (not the menu bar icon). On by default, switchable. Relies on a macOS window setting that is OS-version dependent. |
@@ -110,4 +103,8 @@ Decided later with the user; these replace the v1 rows above where they differ.
 
 | Panel UI | A wide reading bar near the webcam (design "C1" with a "C4" dark, see-through look): question line, Key points, a narrow centred script column, history chips for the last 10 answers, a pin so a new answer does not replace the one being read, a banner for a newer answer, warnings for "visible to share" and slow Claude. The full transcript is a popover; mode, Auto-answer, Hide from share, Look and see-through are in a settings popover. Panel keys work only while the panel has focus. Dark by default (pure black); the script line you are on is tinted and moves with the down and up arrow keys or a click. |
 
-Not done: Jev (a decision model) as a gate for auto-answer was considered and dropped. Auto-collapse of the bar when idle, a pace-following script highlight and cue-card view were designed but not built.
+| Chat questions | A question posted in the call chat is copied by the user and answered with ⌃⌥V (or a clipboard button); up to 4000 characters, shown on the card cut at 300. Links are not fetched. Reading the chat from the screen and fetching link pages were considered and left for later. |
+| Repo mode removed | There is one flow; the Repo/Interview mode choice, the per-answer `claude` process that read one hardcoded repo, and every mention of that repo are gone. |
+| Repo knowledge | Notes about your own repos live outside this git repo in `~/Documents/huddle-notes/repo-knowledge/<repo>/` (`digest.md` and `glossary.md` go into the instructions at Start; `overview.md` and `index/*.md` are read on demand with Read/Grep/Glob, from that folder only, never the real repos). A "Use repo knowledge" switch (on by default) turns it off, which also removes the tools. Answers about the repos are first person and add "Not in repo notes" as the first Key points bullet when the notes do not cover it. Any subfolder with a `digest.md` is picked up. |
+
+Not done: Jev (a decision model) as a gate for auto-answer was considered and dropped. A pace-following script highlight and a cue-card view were designed but not built. Auto-collapse of the bar when idle was built.

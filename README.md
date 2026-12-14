@@ -1,14 +1,14 @@
 # Huddle Helper
 
-A small Mac app that helps you follow a fast-talking colleague on a Slack huddle (or any call). It lives in the menu bar (no Dock icon) and opens a floating panel that shows **live captions** of the call, **explains** what was just said in plain English using your code repo for context, and writes a **summary** when the call ends.
+A small Mac app that helps you follow a fast-talking colleague on a Slack huddle (or any call). It lives in the menu bar (no Dock icon) and opens a floating panel that shows **live captions** of the call, **answers questions** asked on the call as a senior front-end engineer (React and TypeScript), and writes a **summary** when the call ends. When a question is about your own repos, it answers from notes you prepared about them.
 
 Everything runs on your Mac. Speech is turned into text locally; only the text goes to Claude, through your own Claude subscription.
 
 ## What it does
 
 - **Live captions.** It listens to the sound your Mac plays (the other person, shown as `Them`) and to your microphone (`Me`) and shows a rolling transcript.
-- **Explain.** Press the **Explain** button (or ⌃⌥E). Claude reads the whole call so far and explains the latest part in a few plain-English bullets. You can type a question first, for example "which file handles the replay start time?", and it answers that instead. It can look through your repo, read-only, and it fixes misheard technical words.
-- **Summary and notes.** When you press Stop, Claude writes a summary (what was discussed, your action items, repo files mentioned, open questions). It is saved with the full transcript as a markdown file in `~/Documents/huddle-notes/`, named `YYYY-MM-DD HHmmss.md` (IST).
+- **Answers.** When the other person asks a question, a card shows the question, a few **Key points** and a **Say it** script. Press **Explain** (or ⌃⌥E) to answer the latest question yourself, or type a question first. If the interviewer posts a question in the call chat, select it, press ⌘C, then press ⌃⌥V (or the clipboard button next to the gear): the copied text is answered like a spoken question, even before anything has been transcribed. Claude fixes misheard technical words. A copied link is not opened: only its text is sent.
+- **Summary and notes.** When you press Stop, Claude writes a summary (questions asked, topics to revise, open points). It is saved with the full transcript as a markdown file in `~/Documents/huddle-notes/`, named `YYYY-MM-DD HHmmss.md` (IST).
 - **Upstox look.** The panel uses the Upstox design system's Inter font and button styles. Dark is the default: pure black, quiet greys and one light accent; Light keeps the Upstox colours.
 
 Audio is never saved to disk. It is kept in memory only long enough to transcribe it.
@@ -67,17 +67,18 @@ Closing the panel only hides it; listening continues and both shortcuts keep wor
 |---|---|
 | ⌃⌥S | Start or stop listening |
 | ⌃⌥E | Explain |
+| ⌃⌥V | Answer the question on the clipboard |
 | ⌥Space | Mute or unmute your microphone |
 
-## Modes and controls
+## Answers and controls
 
-- **Repo mode** (default) explains the call using your code repo, as above.
-- **Interview mode** answers general senior front-end questions (React and TypeScript) with no repo. It answers by itself: when the other person asks a question, a card shows the question, a few **Key points** and a **Say it** script. It keeps one `claude` process running for the whole call (Sonnet), so an answer takes about 6 seconds after the question ends (about 1.3 s of that is Sonnet being slower than Haiku, which Interview mode used before). For a coding question ("write a debounce function") the card shows a full JavaScript solution in place of the Key points, with the spoken walk-through beside it; K copies the code. The end-of-call summary uses Sonnet.
+- **How it answers.** It keeps one `claude` process running for the whole call (Sonnet), so an answer takes about 6 seconds after the question ends (about 1.3 s of that is Sonnet being slower than Haiku, which was used before). For a coding question ("write a debounce function") the card shows a full JavaScript solution in place of the Key points, with the spoken walk-through beside it; K copies the code. The end-of-call summary uses Sonnet.
+- **Repo knowledge.** Put notes about your repos in `~/Documents/huddle-notes/repo-knowledge/<repo>/`: a `digest.md` (required, loaded into Claude's instructions at Start), a `glossary.md` (loaded too), and optionally an `overview.md` and `index/*.md` that Claude reads when the digest is not enough. Every subfolder with a `digest.md` counts. When a question is about those repos, the answer is in the first person, built from the notes plus general senior judgment; if the notes do not cover it, the first Key points bullet says "Not in repo notes". The **Use repo knowledge** switch (settings, on by default) turns this off: then Claude gets nothing about your repos and has no tools. These notes live outside this git repo and must not be committed.
 - **Auto-answer** switch: turn off to answer only when you press Explain.
 - **Mute** button or ⌥Space: stops listening to your own microphone (`Me`). The call audio keeps going.
 - **The reading bar.** The panel is a wide, short bar (1000×340) that opens at the top centre of the screen, close to the webcam. The question is on top, **Key points** on the left, the **Say it** script in a narrow centred column (its first sentence is bold and tinted, so it is easy to start on), and the speaking time, **Copy** and **Pin** on the right. Earlier answers are numbered **History** chips along the bottom and are never replaced. If a new answer arrives while you are reading an older or pinned one, a "New:" banner offers a jump. A red bar warns when Hide from share is off, and an amber one when Claude was slow.
 - **Panel keys** (click the panel once so it has focus): ← → browse answers, 1–9 pick one, N newest, P pin, C copy the script, H toggle Hide from share. A− and A+ change the text size.
-- **Settings** (gear icon): mode, Auto-answer, Hide from share, Look (Dark by default, or Light or System), and a see-through slider for the panel background (the text stays solid).
+- **Settings** (gear icon): Use repo knowledge, Auto-answer, Hide from share, Look (Dark by default, or Light or System), and a see-through slider for the panel background (the text stays solid).
 - **Hide from share** switch (on by default): keeps the panel out of screen shares, recordings and screenshots, while you still see it. It uses a macOS window setting that behaves differently across macOS versions and sharing apps, so test it with your own share first.
 
 ## Configuration
@@ -87,12 +88,12 @@ There are no settings screens. A few values are fixed in the code on purpose, to
 | Value | Where |
 |---|---|
 | Whisper model path (`~/Documents/work_folder/huddle-helper/models/…`) | `Sources/HuddleHelper/Whisper.swift` |
-| Claude binary path and the repo Claude reads (`ui-pro-web-3`) | `Sources/HuddleHelper/Claude.swift` |
-| Claude models (`sonnet` for Repo mode, Interview answers and summaries) and all prompts | `Sources/HuddleHelper/Claude.swift` |
+| Claude binary path (`~/.local/bin/claude`), models (`sonnet` for answers and summaries) and all prompts | `Sources/HuddleHelper/Claude.swift` |
+| Repo notes folder (`~/Documents/huddle-notes/repo-knowledge`) | `Sources/HuddleHelper/RepoKnowledge.swift` |
 | Notes folder (`~/Documents/huddle-notes`) | `Sources/HuddleHelper/Notes.swift` |
 | Colours, fonts, buttons | `Sources/HuddleHelper/Theme.swift` |
 
-Claude runs inside the repo folder with only the Read, Grep and Glob tools. It cannot edit anything. The repo's own Claude settings and hooks are skipped (`--setting-sources ""`), so nothing like a typecheck runs after an answer.
+With repo knowledge on, Claude runs inside the notes folder with only the Read, Grep and Glob tools. It cannot edit anything and does not read your repos themselves. With it off, Claude has no tools. Claude's own settings and hooks are skipped (`--setting-sources ""`).
 
 ## Development
 
@@ -131,7 +132,8 @@ Sources/HuddleHelper/
   Session.swift      transcript, auto-answer, Explain, summary flow
   QuestionDetector.swift decides if a transcript line is a question
   Claude.swift       prompts and one-shot claude CLI calls
-  ClaudeChat.swift   one long-running claude process for Interview mode
+  ClaudeChat.swift   one long-running claude process for the call
+  RepoKnowledge.swift loads the notes about your repos into the prompt
   Notes.swift        builds and saves the markdown notes
 Tests/HuddleHelperTests/
 PLAN.md              the agreed design and decisions
@@ -142,10 +144,11 @@ build.sh             build, sign, install
 
 - Everyone on the other end is labelled **Them**. Their voices arrive mixed in one stream.
 - The microphone can pick up people talking near you, and it can re-hear the call if you use speakers instead of headphones.
-- Captions are the raw output of the speech model, so technical words are often misheard (for example "scrip" as "script"). Explain and the summary correct them; the live captions do not.
+- Captions are the raw output of the speech model, so technical words are often misheard (for example "scrip" as "script"). Answers and the summary correct them; the live captions do not.
 - Capture is tied to the output device chosen when you press Start. If you switch headphones mid-call, stop and start again.
-- Claude reads the repo as it is on disk, on whatever branch is checked out.
-- Repo mode sends the whole transcript with every Explain, which uses more of your Claude plan's limits. Interview mode sends only the new lines.
+- The repo notes are summaries from a quick read of the code, matched to the commits in each `meta.json`. They go out of date as the code changes, and Claude can still get details wrong.
+- With repo knowledge on, the digests and glossaries (about 9k tokens for two repos) go to Claude when you press Start, and a spoken answer can include details of your employer's code. Turn the switch off for an interview where you do not want that.
+- Each answer sends only the new lines of the call.
 - Auto-answer finds questions with simple word lists. It can miss unusual phrasings and can fire on a statement that looks like a question. On a phone call, where everything reaches the microphone as `Me`, your own questions count too.
 
 ## Privacy

@@ -103,12 +103,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             switch id {
             case 1: await self.session.toggle()
             case 3: self.session.toggleMute()
+            case 4: await self.session.askFromClipboard()
             default: await self.session.explain()
             }
         } }
         register(kVK_ANSI_S, id: 1)
         register(kVK_ANSI_E, id: 2)
         register(kVK_Space, id: 3, modifiers: optionKey)  // Option+Space mutes the mic
+        register(kVK_ANSI_V, id: 4)  // Ctrl+Option+V answers the question on the clipboard
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var id = EventHotKeyID()

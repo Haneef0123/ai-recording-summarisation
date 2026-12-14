@@ -24,7 +24,7 @@ struct AnswerParts: Equatable {
         return max(5, Int((Double(words) / 150 * 60 / 5).rounded()) * 5)
     }
 
-    /// Reads "**Key points**" bullets and the "**Say it**" paragraph. Without a "Say it" part (Repo mode),
+    /// Reads "**Key points**" bullets and the "**Say it**" paragraph. Without a "Say it" part,
     /// every line is a point and there is no script.
     static func parse(_ answer: String) -> AnswerParts {
         var parts = AnswerParts()

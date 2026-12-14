@@ -2,31 +2,8 @@ import Foundation
 
 enum Claude {
     // GUI apps do not have ~/.local/bin on PATH
-    private static let binary = "/Users/haneefshaikh/.local/bin/claude"
-    private static let repo = "/Users/haneefshaikh/Documents/work_folder/ui-pro-web-3"
+    private static let binary = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/claude").path
 
-    static let role = """
-        You help a developer follow a Slack huddle with their lead about the ui-pro-web-3 repo \
-        (an Upstox trading web app, your current directory). The call transcript is raw \
-        speech-to-text with misheard jargon: silently fix repo terms. "Them" is the lead (possibly \
-        others), "Me" is the user. Use plain, simple English. Write every file path in full from the repo root \
-        (for example src/core/services/LiveData/index.ts), never a bare file name or a partial path. Look into the repo only when needed \
-        and keep it quick.
-        """
-
-    static let explain = """
-        Using the whole call as context, explain in at most 6 short bullets, naming real file \
-        paths or features when it helps.
-        """
-
-    static let reply = """
-        The lead just asked the user a question on the call. Give the user something short to say \
-        back: at most 3 short bullets, naming real file paths when the repo answers it. If it is \
-        about the user's own status, opinion or plans and the call does not settle it, say only \
-        what he is asking.
-        """
-
-    // Interview mode: general senior front-end answers, no repo.
     static let interviewRole = """
         You quietly help a senior front-end developer (React and TypeScript) during a live job interview. \
         The transcript is raw speech-to-text with misheard jargon: silently fix technical terms. "Them" is \
@@ -59,33 +36,33 @@ enum Claude {
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1",
         "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"]) { _, new in new }
 
-    /// Interview mode keeps one process for the whole call; the answer format is part of its system prompt.
-    @MainActor static func interviewChat() -> ClaudeChat {
-        ClaudeChat(executable: binary,
-                   arguments: ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                               "--model", "sonnet", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
-                               "--no-session-persistence", "--system-prompt", "\(interviewRole)\n\n\(fast)"],
-                   cwd: NSTemporaryDirectory(), environment: quietEnvironment)
+    /// The arguments of the long-running process. With repo notes it may read them (Read, Grep, Glob, from the
+    /// notes folder only); without, it has no tools.
+    static func chatArguments(knowledge: String?) -> [String] {
+        ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+         "--model", "sonnet", "--tools", knowledge == nil ? "" : "Read,Grep,Glob", "--setting-sources", "",
+         "--strict-mcp-config", "--no-session-persistence",
+         "--system-prompt", "\(interviewRole)\n\n\(knowledge.map { $0 + "\n\n" } ?? "")\(fast)"]
     }
 
-    static func interview(_ prompt: String, model: String) async throws -> String {
-        try await run(prompt, model: model, tools: "", system: interviewRole, cwd: NSTemporaryDirectory())
+    /// One process for the whole call; the answer format is part of its system prompt.
+    @MainActor static func interviewChat(knowledge: String?) -> ClaudeChat {
+        ClaudeChat(executable: binary, arguments: chatArguments(knowledge: knowledge),
+                   cwd: knowledge == nil ? NSTemporaryDirectory() : RepoKnowledge.folder.path,
+                   environment: quietEnvironment)
     }
 
-    static let summary = """
-        Summarise the call with exactly these sections: "## What was discussed", \
-        "## My action items" (with any deadlines), "## Repo files / features mentioned" (real \
-        paths), "## Open questions". Plain English.
-        """
+    /// A one-shot call with no tools (the slow fallback, and the summary).
+    static func interview(_ prompt: String, model: String, knowledge: String? = nil) async throws -> String {
+        try await run(prompt, model: model, system: interviewRole + (knowledge.map { "\n\n" + $0 } ?? ""))
+    }
 
     /// Prompt goes in over stdin; a non-zero exit throws with stderr as the message.
-    static func run(_ prompt: String, model: String = "sonnet", tools: String = "Read,Grep,Glob",
-                    system: String = Claude.role, cwd: String = Claude.repo) async throws -> String {
+    private static func run(_ prompt: String, model: String, system: String) async throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: binary)
-        p.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        // empty --setting-sources keeps the repo's hooks (Stop -> npm run typecheck) from running
-        p.arguments = ["-p", "--model", model, "--tools", tools, "--setting-sources", "",
+        p.currentDirectoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
+        p.arguments = ["-p", "--model", model, "--tools", "", "--setting-sources", "",
                        "--strict-mcp-config", "--no-session-persistence", "--output-format", "text",
                        "--append-system-prompt", system]
         p.environment = quietEnvironment
