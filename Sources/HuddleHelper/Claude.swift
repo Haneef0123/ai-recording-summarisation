@@ -34,14 +34,67 @@ enum Claude {
         with no code in it. For every other question, never include code.
         """
 
-    /// What "Plan the build" asks for, in the usual Key points and Say it shape.
-    static let plan = """
-        Plan the build for this task. Reply in the usual two parts. Under "**Key points**", give the build order \
-        as 5 to 7 steps, each as "file or place: what to do" in at most 12 words, so they can be worked \
-        through in order; if a requirement is unclear, make the last point "Unclear: ..." and say what. Under \
-        "**Say it**", restate the task in one sentence and ask the two or three clarifying questions that \
-        matter, as first-person spoken sentences. No code.
+    // The task lane: a stronger model that is given time, for a build task the candidate works through step by step.
+    static let taskRole = """
+        You help a senior front-end developer (React and TypeScript) during a live job interview. They must build \
+        something while an interviewer watches. The input is the task, as text or screenshots; it may contain \
+        misheard jargon, so fix technical terms silently. Use plain, simple English. Never invent requirements \
+        that are not in the task: put doubts under Unclear instead.
         """
+
+    static func taskPlanRequest(screens: Int) -> String {
+        let source = screens == 0 ? "" : (screens == 1 ? "The attached image is a screenshot of the task. " : "The attached images are screenshots of the task, in order (each may overlap the one before). ")
+        return source + """
+            Plan this task. Reply with exactly these sections, with these exact headings, and nothing else.
+            ## Understood
+            numbered requirements as you read them, saying which are must-have and which are nice to have
+            ## Unclear
+            bullets, or the word none
+            ## Ask the interviewer
+            2 or 3 numbered questions that really matter
+            ## Approach
+            3 to 5 bullets with the main trade-off
+            ## Files
+            one per line: path | new or edit | what it is for
+            ## Steps
+            at most 8 steps, one per line, in build order: N. title | path | where, in at most 8 words
+            ## Say first
+            2 or 3 first-person spoken sentences: restate the task and ask the questions
+            No code.
+            """
+    }
+
+    static let taskSolveRequest = """
+        Now write the solution, step by step. For each step in your plan, in order, reply with:
+        ### N. title
+        path: the file
+        ```tsx
+        the code for this step
+        ```
+        Say: one first-person sentence for this step
+        Keep each step's code short enough to type in a minute or two and leave out comments that do not help. \
+        Together the steps must give a complete, working solution that meets every must-have requirement, using \
+        the exact names and signatures from the task. Then add:
+        ## Check
+        3 to 6 bullets: edge cases to test and quick tests to run
+        ## Talk track
+        4 to 6 short first-person sentences to say while writing it.
+        """
+
+    static func taskChatArguments() -> [String] {
+        ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+         "--model", "opus", "--effort", "high", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+         "--no-session-persistence", "--system-prompt", taskRole]
+    }
+
+    /// Five minutes for each question: the stronger model at high effort plans in about 20 s, but writing all the
+    /// code of a big task took 144 s in one test, and a bigger one would have passed 180 s.
+    static let taskTimeout: Double = 300
+
+    @MainActor static func taskChat() -> ClaudeChat {
+        ClaudeChat(executable: binary, arguments: taskChatArguments(), cwd: NSTemporaryDirectory(),
+                   environment: quietEnvironment, timeout: taskTimeout)
+    }
 
     static let interviewSummary = """
         Summarise this interview with exactly these sections: "## Questions asked" (one line each, with a \

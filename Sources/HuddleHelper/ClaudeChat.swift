@@ -40,11 +40,24 @@ final class ClaudeChat {
         process.standardError = err
         try process.run()
         alive = true
-        // stderr is drained so a full pipe can never block the process
-        Task.detached { _ = try? err.fileHandleForReading.readToEnd() }
-        Task { @MainActor [weak self] in
-            do { for try await line in out.fileHandleForReading.bytes.lines { self?.handle(line) } } catch {}
-            self?.died()
+        // Each pipe is read on a thread of its own. Foundation's `bytes.lines` reads every pipe in the process on one
+        // shared queue, one blocking read at a time, so a chat that is waiting would starve every other chat.
+        let errHandle = err.fileHandleForReading
+        Thread.detachNewThread { _ = try? errHandle.readToEnd() }  // drained so a full pipe can never block the process
+        let outHandle = out.fileHandleForReading
+        Thread.detachNewThread { [weak self] in
+            var buffer = Data()
+            while true {
+                let chunk = outHandle.availableData  // waits for data; empty means the process closed its output
+                if chunk.isEmpty { break }
+                buffer.append(chunk)
+                while let end = buffer.firstIndex(of: 0x0A) {
+                    let line = String(decoding: buffer[buffer.startIndex..<end], as: UTF8.self)
+                    buffer.removeSubrange(buffer.startIndex...end)
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(line) } }  // in order, on the main actor
+                }
+            }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.died() } }
         }
     }
 
