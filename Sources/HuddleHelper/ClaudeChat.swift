@@ -59,23 +59,26 @@ final class ClaudeChat {
     /// A throwaway first turn, so the cold start is over before the first real question.
     func warmUp() async { _ = try? await ask("Reply with just OK.") }
 
-    /// Sends one user message and returns the reply once Claude has finished it.
-    func ask(_ prompt: String) async throws -> String {
+    /// Sends one user message (with PNG screenshots, in order, if given) and returns the reply once Claude has finished it.
+    func ask(_ prompt: String, images: [Data] = []) async throws -> String {
         let previous = chain
         let work = Task { @MainActor in
             _ = await previous?.value
-            return try await self.send(prompt)
+            return try await self.send(prompt, images: images)
         }
         chain = Task { _ = try? await work.value }
         return try await work.value
     }
 
-    private func send(_ prompt: String) async throws -> String {
+    private func send(_ prompt: String, images: [Data]) async throws -> String {
         guard alive else { throw ChatError.dead }
         turns += 1
         return try await withCheckedThrowingContinuation { continuation in
             pending = continuation
-            let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": prompt]]
+            let content: Any = images.isEmpty ? prompt
+                : images.map { ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": $0.base64EncodedString()]] as [String: Any] }
+                    + [["type": "text", "text": prompt]]
+            let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": content]]
             do {
                 let data = try JSONSerialization.data(withJSONObject: message) + Data("\n".utf8)
                 try input.fileHandleForWriting.write(contentsOf: data)

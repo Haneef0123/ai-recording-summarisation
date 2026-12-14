@@ -104,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case 1: await self.session.toggle()
             case 3: self.session.toggleMute()
             case 4: await self.session.askFromClipboard()
+            case 5: await self.session.askFromScreen()
+            case 6: await self.session.askFromScreen(add: true)
             default: await self.session.explain()
             }
         } }
@@ -111,6 +113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         register(kVK_ANSI_E, id: 2)
         register(kVK_Space, id: 3, modifiers: optionKey)  // Option+Space mutes the mic
         register(kVK_ANSI_V, id: 4)  // Ctrl+Option+V answers the question on the clipboard
+        register(kVK_ANSI_W, id: 5)  // Ctrl+Option+W answers what the front window shows
+        register(kVK_ANSI_W, id: 6, modifiers: controlKey | optionKey | shiftKey)  // plus Shift only adds the screen to the tray
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var id = EventHotKeyID()

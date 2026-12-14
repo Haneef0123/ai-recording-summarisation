@@ -417,6 +417,11 @@ struct PanelView: View {
             iconButton("doc.on.clipboard", help: "Answer the question on the clipboard \u{00B7} \u{2303}\u{2325}V") {
                 Task { await session.askFromClipboard() }
             }
+            if !session.tray.isEmpty { trayChip }
+            iconButton("camera.viewfinder", help: "Answer what the front window shows \u{00B7} \u{2303}\u{2325}W. Shift-click or \u{2303}\u{2325}\u{21E7}W adds this screen first, to answer several screens together.") {
+                let add = NSEvent.modifierFlags.contains(.shift)
+                Task { await session.askFromScreen(add: add) }
+            }
             iconButton("gearshape", help: "Settings") { showSettings.toggle() }
                 .popover(isPresented: $showSettings) { settings }
         }
@@ -439,6 +444,23 @@ struct PanelView: View {
                     .stroke(selected ? Theme.selectedFill : Theme.controlStroke, lineWidth: 1))
         }
         .buttonStyle(.plain)
+    }
+
+    /// Screens waiting to be answered together; a click empties the tray.
+    private var trayChip: some View {
+        let n = session.tray.count
+        return Button { session.clearTray() } label: {
+            HStack(spacing: 5) {
+                Text("\(n) screen\(n == 1 ? "" : "s")")
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+            }
+            .font(inter(12, .semibold)).foregroundStyle(Theme.textPrimary)
+            .padding(.vertical, 4).padding(.horizontal, 11)
+            .background(Theme.controlFill)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.controlStroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain).help("Waiting to be answered together. Click to clear.")
     }
 
     // MARK: Popovers
@@ -467,7 +489,7 @@ struct PanelView: View {
                 Text("See-through \u{00B7} \(Int((1 - session.opacity) * 100))%").font(Theme.bodyXSRegular)
                 Slider(value: $session.opacity, in: 0.4...1)
             }
-            Text("Keys when this panel is focused: \u{2193} \u{2191} move along the script, \u{2190} \u{2192} browse answers, 1\u{2013}9 pick, N newest, P pin, C copy the script, K copy the code, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2303}\u{2325}V answer the copied question, \u{2325}Space mute mic.")
+            Text("Keys when this panel is focused: \u{2193} \u{2191} move along the script, \u{2190} \u{2192} browse answers, 1\u{2013}9 pick, N newest, P pin, C copy the script, K copy the code, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2303}\u{2325}V answer the copied question, \u{2303}\u{2325}W answer the front window (add \u{21E7} to collect screens first), \u{2325}Space mute mic.")
                 .font(Theme.bodyXSRegular).foregroundStyle(Theme.textSecondary)
         }
         .font(Theme.bodySRegular)

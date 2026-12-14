@@ -7,7 +7,7 @@ Everything runs on your Mac. Speech is turned into text locally; only the text g
 ## What it does
 
 - **Live captions.** It listens to the sound your Mac plays (the other person, shown as `Them`) and to your microphone (`Me`) and shows a rolling transcript.
-- **Answers.** When the other person asks a question, a card shows the question, a few **Key points** and a **Say it** script. Press **Explain** (or ⌃⌥E) to answer the latest question yourself, or type a question first. If the interviewer posts a question in the call chat, select it, press ⌘C, then press ⌃⌥V (or the clipboard button next to the gear): the copied text is answered like a spoken question, even before anything has been transcribed. Claude fixes misheard technical words. A copied link is not opened: only its text is sent.
+- **Answers.** When the other person asks a question, a card shows the question, a few **Key points** and a **Say it** script. Press **Explain** (or ⌃⌥E) to answer the latest question yourself, or type a question first. If the interviewer posts a question in the call chat, select it, press ⌘C, then press ⌃⌥V (or the clipboard button next to the gear): the copied text is answered like a spoken question, even before anything has been transcribed. Claude fixes misheard technical words. A copied link is not opened: only its text is sent. To answer a question that is on a page, or in the chat as an image, bring that window to the front and press the camera button next to the gear (or ⌃⌥W): the topmost window that is not Huddle Helper is captured once, sent to Claude as a picture, and answered. A task longer than one screen: **Shift-click** the camera button (or press ⌃⌥⇧W) on each screen to collect it, scrolling in between, then click the button (or ⌃⌥W) on the last one to answer them all together. A "2 screens" chip shows what is waiting; click it to clear. The tray holds 6 screens and empties after 2 minutes or on Stop. Nothing is drawn on screen, and the pictures are not saved. The first time, macOS asks for **Screen Recording**; allow it in System Settings > Privacy & Security > Screen & System Audio Recording, ideally before a call, because that prompt is a system window that others could see if you share your whole screen.
 - **Summary and notes.** When you press Stop, Claude writes a summary (questions asked, topics to revise, open points). It is saved with the full transcript as a markdown file in `~/Documents/huddle-notes/`, named `YYYY-MM-DD HHmmss.md` (IST).
 - **Upstox look.** The panel uses the Upstox design system's Inter font and button styles. Dark is the default: pure black, quiet greys and one light accent; Light keeps the Upstox colours.
 
@@ -68,6 +68,8 @@ Closing the panel only hides it; listening continues and both shortcuts keep wor
 | ⌃⌥S | Start or stop listening |
 | ⌃⌥E | Explain |
 | ⌃⌥V | Answer the question on the clipboard |
+| ⌃⌥W | Answer what the front window shows |
+| ⌃⌥⇧W | Add the front window to the screen tray |
 | ⌥Space | Mute or unmute your microphone |
 
 ## Answers and controls
@@ -149,6 +151,7 @@ build.sh             build, sign, install
 - The repo notes are summaries from a quick read of the code, matched to the commits in each `meta.json`. They go out of date as the code changes, and Claude can still get details wrong.
 - With repo knowledge on, the digests and glossaries (about 9k tokens for two repos) go to Claude when you press Start, and a spoken answer can include details of your employer's code. Turn the switch off for an interview where you do not want that.
 - Each answer sends only the new lines of the call.
+- A screenshot answer sees only what is on screen in that window, sends everything visible in it (tab titles, other chats) to Claude, and cannot use the slower fallback if Claude's process has failed. Share one tab or window in the call, not the whole screen, so nothing else shows.
 - Auto-answer finds questions with simple word lists. It can miss unusual phrasings and can fire on a statement that looks like a question. On a phone call, where everything reaches the microphone as `Me`, your own questions count too.
 
 ## Privacy
