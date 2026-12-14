@@ -60,6 +60,7 @@ struct CheckResult: Equatable {
 struct AddedScreen: Equatable {
     var requirements: [String] = []
     var notes: [String] = []
+    var isQuestion = false  // copied text that is a question for the candidate, not a change to the task
 
     static func parse(_ text: String) -> AddedScreen {
         var a = AddedScreen()
@@ -67,7 +68,23 @@ struct AddedScreen: Equatable {
             let items = lines.map(TaskPlan.clean).filter { !$0.isEmpty && $0.lowercased() != "none" }
             if title == "new requirements" { a.requirements = items }
             if title == "notes" { a.notes = items }
+            if title == "kind" { a.isQuestion = items.first?.lowercased().hasPrefix("question") ?? false }
         }
         return a
+    }
+}
+
+/// A sentence the interviewer said aloud, read for a change to the task.
+enum SpokenRequirement {
+    /// The requirement in the reply, or nil when it was a question, a hint or small talk.
+    static func parse(_ text: String?) -> String? {
+        guard let text else { return nil }
+        var kind = "", said = ""
+        for (title, lines) in TaskPlan.sections(text) {
+            let items = lines.map(TaskPlan.clean).filter { !$0.isEmpty }
+            if title == "kind" { kind = items.first?.lowercased() ?? "" }
+            if title == "new requirement" { said = items.first ?? "" }
+        }
+        return kind.hasPrefix("requirement") && !said.isEmpty && said.lowercased() != "none" ? said : nil
     }
 }

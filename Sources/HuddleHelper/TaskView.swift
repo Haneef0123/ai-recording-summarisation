@@ -22,8 +22,12 @@ struct TaskView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         if let notice = session.notice { noticeBanner(notice) }
                         if let what = task.lookingAt { looking(what) }
+                        if task.reworking { looking("Reworking the steps") }
                         if let check = task.lastCheck { checkCard(check, task) }
+                        if let edits = task.edits { editsCard(edits, task) }
                         if let card = session.cards.first(where: { $0.id == task.interruption }) { interruption(card) }
+                        if let said = task.suggested { suggestion(said) }
+                        if !task.added.isEmpty, !task.reworking { reworkOffer(task) }
                         progress(task)
                         if task.onWrapUp { wrapUp(task) } else { step(task, task.current) }
                         folded(task)
@@ -238,6 +242,53 @@ struct TaskView: View {
                     .buttonStyle(Theme.PrimaryButtonStyle())
             }
             Button("Dismiss") { session.dismissCheck() }.buttonStyle(Theme.SecondaryButtonStyle(isLoading: false))
+        }
+    }
+
+    /// A sentence the interviewer said that sounds like a new requirement; nothing is added until it is accepted.
+    private func suggestion(_ said: String) -> some View {
+        card {
+            Text("Did he add a requirement?").font(inter(12, .semibold)).foregroundStyle(Theme.textLink)
+            Text(said).font(inter(13)).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button("Add it") { session.acceptSuggestion() }.buttonStyle(Theme.PrimaryButtonStyle())
+                Button("Ignore") { session.ignoreSuggestion() }.buttonStyle(Theme.SecondaryButtonStyle(isLoading: false))
+            }
+        }
+    }
+
+    /// Requirements were added: the steps still to do can be reworked.
+    private func reworkOffer(_ task: TaskState) -> some View {
+        let from = min(task.current, task.plan.steps.count)
+        let count = task.plan.steps.count
+        let title = from >= count ? "Add the steps for it" : from + 1 == count ? "Rework step \(count)" : "Rework steps \(from + 1) to \(count)"
+        return card(highlighted: true) {
+            Text(task.added.count == 1 ? "New requirement" : "New requirements").font(inter(12, .semibold)).foregroundStyle(Theme.textLink)
+            ForEach(Array(task.added.enumerated()), id: \.offset) { _, line in
+                Text(line).font(inter(13)).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                Button(title) { Task { await session.reworkSteps() } }.buttonStyle(Theme.PrimaryButtonStyle())
+                Button("Not now") { session.dismissRework() }.buttonStyle(Theme.SecondaryButtonStyle(isLoading: false))
+            }
+        }
+    }
+
+    /// The steps were reworked: what to change in the code already typed, and a sentence to say about it.
+    private func editsCard(_ edits: [String], _ task: TaskState) -> some View {
+        card(highlighted: true) {
+            Text(edits.isEmpty ? "Steps reworked" : "Change what you've typed").font(inter(12, .semibold)).foregroundStyle(Theme.textLink)
+            if edits.isEmpty {
+                Text("Nothing you have typed needs to change.").font(inter(13))
+            }
+            ForEach(Array(edits.enumerated()), id: \.offset) { _, line in
+                resultRow("\u{2192}", line, Theme.noticeText)
+            }
+            if !task.reworkSay.isEmpty {
+                label("You can say")
+                Text(task.reworkSay).font(inter(13)).fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Done") { session.dismissEdits() }.buttonStyle(Theme.PrimaryButtonStyle())
         }
     }
 

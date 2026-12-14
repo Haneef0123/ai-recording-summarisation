@@ -221,7 +221,7 @@ final class Session {
             notice = "Nothing copied. Select the question in the chat, press \u{2318}C, then try again."
             return
         }
-        await explain(heard: q)
+        if task != nil { await addRequirement(from: q) } else { await explain(heard: q) }
     }
 
     /// Screens waiting to be answered together, for a task that is longer than one screen. Memory only.
@@ -331,10 +331,10 @@ final class Session {
 
     /// Every step in order, then the checks and the talk track. The first is ready in seconds; the rest are written while
     /// the candidate works.
-    private func writeSteps() async {
+    private func writeSteps(from start: Int = 0) async {
         defer { taskBusy = false }
         guard let total = task?.plan.steps.count else { return }
-        for i in 0..<total {
+        for i in min(start, total)..<total {
             guard task != nil, !Task.isCancelled else { return }
             await writeStep(i)
         }
@@ -386,6 +386,7 @@ final class Session {
         guard task != nil else { return }
         if task?.interruption != nil { task?.interruption = nil; return }
         if task?.lastCheck != nil { task?.lastCheck = nil; return }
+        if task?.edits != nil { task?.edits = nil; return }
         task?.advance()
     }
 
@@ -393,6 +394,7 @@ final class Session {
         guard task != nil else { return }
         if task?.interruption != nil { task?.interruption = nil; return }
         if task?.lastCheck != nil { task?.lastCheck = nil; return }
+        if task?.edits != nil { task?.edits = nil; return }
         task?.back()
     }
 
@@ -442,12 +444,120 @@ final class Session {
             let png = try await grabWindow()
             let added = AddedScreen.parse(try await lane.check(Claude.taskAddRequest(plan: state.plan), images: [png]))
             guard task != nil else { return }
-            let known = Set((task?.plan.understood ?? []).map { $0.lowercased() })
-            let fresh = added.requirements.filter { !known.contains($0.lowercased()) }
-            task?.plan.understood.append(contentsOf: fresh)
-            task?.screenNotes.append(contentsOf: added.notes)
-            notice = fresh.isEmpty ? "Nothing new on that screen." : "Requirements updated: \(fresh.count) added."
+            noteAdded(added, from: "on that screen")
+        }
+    }
+
+    /// New requirements go in the list and the button to rework the steps appears.
+    private func noteAdded(_ added: AddedScreen, from source: String) {
+        let known = Set((task?.plan.understood ?? []).map { $0.lowercased() })
+        let fresh = added.requirements.filter { !known.contains($0.lowercased()) }
+        task?.plan.understood.append(contentsOf: fresh)
+        task?.added.append(contentsOf: fresh)
+        task?.screenNotes.append(contentsOf: added.notes)
+        notice = fresh.isEmpty ? "Nothing new \(source)." : "Requirements updated: \(fresh.count) added."
+        wake()
+    }
+
+    /// Text copied from the call's chat while a task is open: a change to the task is added to the requirements,
+    /// a question is answered as usual.
+    func addRequirement(from text: String) async {
+        var isQuestion = false
+        await look("Reading what you copied") { state in
+            let added = AddedScreen.parse(try await lane.check(Claude.taskRequirementTextRequest(plan: state.plan, text: text), images: []))
+            guard task != nil else { return }
+            if added.isQuestion { isQuestion = true } else { noteAdded(added, from: "in that text") }
+        }
+        if isQuestion { await explain(heard: text) }
+    }
+
+    // MARK: A requirement said aloud during a task
+
+    var suggestionSeconds = 20.0
+    @ObservationIgnored private var suggestBusy = false
+    @ObservationIgnored private var suggestExpiry: Task<Void, Never>?
+
+    /// While a task is open, a longer line from the interviewer is read for a change to the task. It is only offered:
+    /// nothing is added until the candidate presses the button.
+    private func watchForRequirement(_ line: Line) {
+        guard task != nil, autoAnswer,
+              line.speaker == .them || !lines.contains(where: { $0.speaker == .them }),
+              line.text.split(separator: " ").count >= 4 else { return }
+        Task { await suggestRequirement(from: line.text) }
+    }
+
+    func suggestRequirement(from text: String) async {
+        guard let state = task, !suggestBusy else { return }
+        suggestBusy = true
+        defer { suggestBusy = false }
+        let reply = try? await lane.check(Claude.taskSpokenRequest(plan: state.plan, line: text), images: [])
+        guard task != nil, let said = SpokenRequirement.parse(reply) else { return }
+        let known = Set((task?.plan.understood ?? []).map { $0.lowercased() })
+        guard !known.contains(said.lowercased()) else { return }
+        task?.suggested = said
+        wake()
+        suggestExpiry?.cancel()
+        suggestExpiry = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(suggestionSeconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            task?.suggested = nil
+        }
+    }
+
+    func acceptSuggestion() {
+        guard let said = task?.suggested else { return }
+        ignoreSuggestion()
+        noteAdded(AddedScreen(requirements: [said]), from: "in that sentence")
+    }
+
+    func ignoreSuggestion() {
+        suggestExpiry?.cancel()
+        task?.suggested = nil
+    }
+
+    func dismissRework() { task?.added = [] }
+    func dismissEdits() { task?.edits = nil }
+
+    /// Rewrites the steps still to do after requirements were added. The steps being written are stopped first; the
+    /// steps typed so far stay as they are, and what must change in them is listed for the candidate.
+    func reworkSteps() async {
+        guard let first = task, !first.added.isEmpty, !first.reworking else { return }
+        task?.reworking = true
+        stepRunner?.cancel()
+        await stepRunner?.value
+        stepRunner = nil
+        guard let state = task else { return }  // the task ended meanwhile
+        taskBusy = true
+        let from = min(state.current, state.plan.steps.count)
+        let request = Claude.taskReworkRequest(requirements: state.added, plan: state.plan, from: from, seen: state.checks.last)
+        do {
+            let text = try await lane.rework(request, context: Claude.taskResume(plan: state.plan.rawPlan, written: state.plan.written(before: from)))
+            guard task != nil else { return }
+            let r = Rework.parse(text)
+            guard !r.steps.isEmpty else {
+                task?.reworking = false
+                taskBusy = false
+                notice = "Could not read the reworked steps. Try again."
+                return
+            }
+            task?.plan.applyRework(r, from: from, requirements: state.added)
+            task?.edits = r.edits
+            task?.reworkSay = r.say
+            task?.added = []
+            if var t = task {  // changed on a copy: reading task inside its own modification is an exclusivity error
+                t.failed = t.failed.filter { $0 < from }
+                t.done = t.done.filter { $0 < from }
+                task = t
+            }
+            task?.reworking = false
+            explanations.append(Explanation(time: Date(), question: "Rework: \(state.added.joined(separator: "; "))", answer: TaskPlan.forNotes(text)))
             wake()
+            stepRunner = Task { await writeSteps(from: from) }
+        } catch {
+            guard task != nil else { return }
+            task?.reworking = false
+            taskBusy = false
+            notice = "Claude could not rework the steps: \(error.localizedDescription)"
         }
     }
 
@@ -481,6 +591,7 @@ final class Session {
         guard let state = task else { return }
         stepRunner?.cancel()
         stepRunner = nil
+        suggestExpiry?.cancel()
         lane.stop()
         if state.plan.hasSolution {
             explanations.append(Explanation(time: Date(), question: "Solution: \(state.label)", answer: state.plan.solutionForNotes))
@@ -664,6 +775,7 @@ final class Session {
             lines.insert(line, at: lines.firstIndex { $0.start > line.start } ?? lines.endIndex)
             onLine?(line)
             watchForQuestion(line)
+            watchForRequirement(line)
         })
     }
 }

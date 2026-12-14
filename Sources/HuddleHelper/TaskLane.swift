@@ -65,6 +65,10 @@ final class TaskLane {
         try await carryOn(Claude.taskStepRequest(number: number, total: total, title: title, path: path), context: context())
     }
 
+    func rework(_ request: String, context: @autoclosure () -> String) async throws -> String {
+        try await carryOn(request, context: context())
+    }
+
     func wrapUp(context: @autoclosure () -> String) async throws -> String {
         try await carryOn(Claude.taskWrapUpRequest, context: context())
     }
