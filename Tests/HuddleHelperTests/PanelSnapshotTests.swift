@@ -57,6 +57,10 @@ final class PanelSnapshotTests: XCTestCase {
         thinking.cards = earlier + [card("How would you handle a large list?", text: "", seconds: nil, loading: true)]
         let newer = try session(); newer.cards = earlier + [now]; newer.select(earlier[2].id)
         let tray = try session(); tray.cards = earlier + [now]; tray.addToTray(Data([1])); tray.addToTray(Data([2]))
+        let planStrip = try session()
+        let buildCard = card("Build a search box that suggests results as you type.", text: "kind: build; size: large; confidence: high\n**Key points**\n- Debounce the input\n- Cancel stale requests\n- Arrow keys and Enter\n- Loading, empty, error\n**Say it**\nI would build a controlled input that waits 300 ms and shows results you can use from the keyboard.")
+        planStrip.cards = [buildCard]
+        planStrip.retain(buildCard.id, question: "Build a search box", images: [])
         let bullets = try session()
         bullets.cards = [card("What is the LTP?", text: "- The LTP streams from the websocket.\n- See src/core/services/LiveData/index.ts.")]
         let alarm = try session(hide: false); alarm.cards = [now]; alarm.notice = "Claude was slow, so this answer took the longer route."
@@ -81,7 +85,7 @@ final class PanelSnapshotTests: XCTestCase {
         let failed = try session(); failed.cards = [card("Explain closures.", text: "Claude failed: not logged in", seconds: nil)]
 
         let states: [(String, Session)] = [("idle", idle), ("hearing", listening), ("answered", answered),
-                                           ("thinking", thinking), ("new-waiting", newer), ("bullets", bullets), ("tray", tray),
+                                           ("thinking", thinking), ("new-waiting", newer), ("bullets", bullets), ("plan-strip", planStrip), ("tray", tray),
                                            ("alarm-and-notice", alarm), ("failed", failed), ("code", coding)]
         for (name, session) in states {
             try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png")

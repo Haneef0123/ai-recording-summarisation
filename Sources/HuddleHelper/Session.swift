@@ -176,6 +176,7 @@ final class Session {
         askTask?.cancel()  // no auto answer after Stop
         pendingQuestion = ""
         clearTray()
+        retained = [:]
         chat?.stop()
         chat = nil
         chatReady = false
@@ -259,12 +260,47 @@ final class Session {
         } catch { notice = error.localizedDescription }
     }
 
+    /// What a card was asked, kept in memory for 10 minutes so a build plan can use it again. Screens are never saved.
+    struct Retained { let question: String; let images: [Data]; let time: Date }
+    static let retainFor: TimeInterval = 600
+    @ObservationIgnored private(set) var retained: [UUID: Retained] = [:]
+
+    func retain(_ id: UUID, question: String, images: [Data], at time: Date = Date()) {
+        retained[id] = Retained(question: question, images: images, time: time)
+        for (old, _) in retained.sorted(by: { $0.value.time > $1.value.time }).dropFirst(3) { retained[old] = nil }
+    }
+
+    func isRetained(_ id: UUID, now: Date = Date()) -> Bool {
+        retained[id].map { now.timeIntervalSince($0.time) < Session.retainFor } ?? false
+    }
+
+    /// The card looks like a build task big enough for a plan, and nothing has been asked of it yet.
+    func offersPlan(_ card: AnswerCard, now: Date = Date()) -> Bool {
+        !card.loading && !card.isPlan && !card.planDismissed && card.parts.suggestsPlan && isRetained(card.id, now: now)
+    }
+
+    func dismissPlan(_ id: UUID) {
+        if let i = cards.firstIndex(where: { $0.id == id }) { cards[i].planDismissed = true }
+    }
+
+    /// Asks for the step-by-step plan of the card shown, or else of the newest card that offers one.
+    func planBuild() async {
+        guard let card = [shown].compactMap({ $0 }).filter({ offersPlan($0) }).first ?? cards.last(where: { offersPlan($0) }),
+              let task = retained[card.id] else {
+            notice = "No build task to plan. Ask about it first, or capture the screens again."
+            return
+        }
+        dismissPlan(card.id)
+        await explain(heard: task.images.isEmpty ? task.question : nil, images: task.images, plan: true, planSource: task.question)
+    }
+
     /// `heard` is a question the lead asked (auto answer) or one copied from the chat; `images` are screenshots to
-    /// answer; with neither, it is the button, shortcut or typed question.
-    func explain(heard: String? = nil, images: [Data] = []) async {
+    /// answer; with neither, it is the button, shortcut or typed question. `plan` asks for a build plan instead.
+    func explain(heard: String? = nil, images: [Data] = [], plan: Bool = false, planSource: String = "") async {
         guard !explaining else { return }  // shortcut: an auto answer is dropped while another one runs
         let q = images.isEmpty ? (heard ?? question.trimmingCharacters(in: .whitespaces))
             : images.count == 1 ? "From screenshot" : "From \(images.count) screenshots"
+        let label = plan ? "Plan \u{00B7} " + (images.isEmpty ? String(planSource.prefix(60)) : q) : q
         guard heard != nil || !images.isEmpty || !q.isEmpty || !lines.isEmpty else { answer = "Nothing transcribed yet."; return }
         if heard == nil && images.isEmpty { question = "" }
         explaining = true
@@ -275,11 +311,13 @@ final class Session {
         let began = Date()
         // a copied question can be long, so the card shows only the start of it
         let shown = q.count > 300 ? String(q.prefix(300)) + "\u{2026}" : q
-        let card = AnswerCard(time: began, question: q.isEmpty ? "The last minute of the call" : shown)
+        var card = AnswerCard(time: began, question: plan ? label : (q.isEmpty ? "The last minute of the call" : shown))
+        card.isPlan = plan
         cards.append(card)
+        if !plan { retain(card.id, question: q, images: images) }
         if cards.count > 10 { cards.removeFirst(cards.count - 10) }
         wake()
-        await askClaude(q, images: images)
+        await askClaude(q, images: images, plan: plan)
         var readTime = 0.0
         if let i = cards.firstIndex(where: { $0.id == card.id }) {
             cards[i].text = answer
@@ -306,10 +344,12 @@ final class Session {
 
     /// A fast answer (Sonnet) from the running chat, which already knows the call so
     /// far and only gets the new lines. If the chat fails, one slow one-shot call answers instead.
-    private func askClaude(_ q: String, images: [Data]) async {
-        let ask = !images.isEmpty
-            ? (images.count == 1 ? "The attached image is a screenshot" : "The attached images are screenshots, in order (each may overlap the one before),")
-                + " of the window I am looking at during the interview. Answer what is being asked; for a coding task, solve it fully. If they show no question, say so in the first Key points bullet."
+    private func askClaude(_ q: String, images: [Data], plan: Bool = false) async {
+        let screens = images.count == 1 ? "The attached image is a screenshot" : "The attached images are screenshots, in order (each may overlap the one before),"
+        let ask = plan
+            ? Claude.plan + (images.isEmpty ? "\nTask: \(q)" : "\n" + screens + " of the task.")
+            : !images.isEmpty
+            ? screens + " of the window I am looking at during the interview. Answer what is being asked; for a coding task, solve it fully. If they show no question, say so in the first Key points bullet."
             : q.isEmpty ? "Answer the interviewer's most recent question." : "Question: \(q)"
         do {
             guard let chat = ensureChat() else { throw ChatError.dead }
@@ -333,7 +373,7 @@ final class Session {
             do { answer = try await Claude.interview("\(Claude.fast)\(earlier)\(ask)\(call)", model: "sonnet", knowledge: knowledge) }
             catch { answer = "Claude failed: \(error.localizedDescription)" }
         }
-        explanations.append(Explanation(time: Date(), question: q, answer: answer))
+        explanations.append(Explanation(time: Date(), question: q, answer: AnswerParts.split(answer).body))
         lastQA = (Date(), q.isEmpty ? "the previous question" : q, answer)
     }
 

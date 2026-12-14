@@ -1,5 +1,9 @@
 import Foundation
 
+/// What the first line of an answer says the task is, so the panel can offer the right help.
+enum TaskKind: String { case build, explain, fix, improve, algo, concept }
+enum TaskSize: String { case small, medium, large }
+
 /// One question and its answer, as one card in the history.
 struct AnswerCard: Identifiable, Equatable {
     let id = UUID()
@@ -8,6 +12,8 @@ struct AnswerCard: Identifiable, Equatable {
     var text = ""
     var loading = true
     var seconds: Double?  // how long the answer took
+    var isPlan = false  // a build plan, which never offers another plan
+    var planDismissed = false  // "Not now" was pressed, or the plan was asked for
 
     var parts: AnswerParts { AnswerParts.parse(text) }
 }
@@ -17,6 +23,24 @@ struct AnswerParts: Equatable {
     var keyPoints: [String] = []
     var script: [String] = []  // one sentence each
     var code: String?  // a coding question gets a full solution here, in place of the key points
+    var kind: TaskKind?
+    var size: TaskSize?
+
+    /// A build task big enough that a step-by-step plan is worth offering.
+    var suggestsPlan: Bool { kind == .build && (size == .medium || size == .large) }
+
+    /// Takes the first line `kind: build; size: large; confidence: high` (also in backticks or brackets) off an answer.
+    static func split(_ answer: String) -> (body: String, kind: TaskKind?, size: TaskSize?) {
+        let pattern = "(?im)^[ \\t`\\[*]*kind:[ \\t]*(\\w+)[ \\t]*;[ \\t]*size:[ \\t]*(\\w+)[^\\n]*\\n?"
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: answer, range: NSRange(answer.startIndex..., in: answer)),
+              let whole = Range(match.range, in: answer),
+              let kindRange = Range(match.range(at: 1), in: answer),
+              let sizeRange = Range(match.range(at: 2), in: answer) else { return (answer, nil, nil) }
+        var body = answer
+        body.removeSubrange(whole)
+        return (body, TaskKind(rawValue: answer[kindRange].lowercased()), TaskSize(rawValue: answer[sizeRange].lowercased()))
+    }
 
     /// Rough time to say the script at 150 words a minute, rounded to 5 seconds.
     var speakSeconds: Int {
@@ -30,7 +54,10 @@ struct AnswerParts: Equatable {
         var parts = AnswerParts()
         var scriptText: [String] = []
         var inScript = false
-        var text = answer
+        let (body, kind, size) = split(answer)
+        parts.kind = kind
+        parts.size = size
+        var text = body
         // a fenced code block (with its "**Code**" label) comes out first, so its symbols and backticks stay as written
         let fence = "(\\*\\*Code\\*\\*[^\\n]*\\n\\s*)?```[A-Za-z]*\\n[\\s\\S]*?\\n```"
         if let range = text.range(of: fence, options: .regularExpression) {
