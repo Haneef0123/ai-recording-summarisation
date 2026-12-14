@@ -56,8 +56,8 @@ final class PanelSnapshotTests: XCTestCase {
         let thinking = try session()
         thinking.cards = earlier + [card("How would you handle a large list?", text: "", seconds: nil, loading: true)]
         let newer = try session(); newer.cards = earlier + [now]; newer.select(earlier[2].id)
-        let repo = try session(); repo.mode = .repo
-        repo.cards = [card("What is the LTP?", text: "- The LTP streams from the websocket.\n- See src/core/services/LiveData/index.ts.")]
+        let bullets = try session()
+        bullets.cards = [card("What is the LTP?", text: "- The LTP streams from the websocket.\n- See src/core/services/LiveData/index.ts.")]
         let alarm = try session(hide: false); alarm.cards = [now]; alarm.notice = "Claude was slow, so this answer took the longer route."
         let coding = try session()
         coding.cards = earlier + [card("Write a debounce function.", text: """
@@ -80,7 +80,7 @@ final class PanelSnapshotTests: XCTestCase {
         let failed = try session(); failed.cards = [card("Explain closures.", text: "Claude failed: not logged in", seconds: nil)]
 
         let states: [(String, Session)] = [("idle", idle), ("hearing", listening), ("answered", answered),
-                                           ("thinking", thinking), ("new-waiting", newer), ("repo", repo),
+                                           ("thinking", thinking), ("new-waiting", newer), ("bullets", bullets),
                                            ("alarm-and-notice", alarm), ("failed", failed), ("code", coding)]
         for (name, session) in states {
             try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png")

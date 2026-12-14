@@ -15,7 +15,7 @@ final class AnswerPartsTests: XCTestCase {
         XCTAssertEqual(parts.script, ["The main difference is what gets cached.", "I measure before adding either."])
     }
 
-    func testRepoAnswerWithoutSayItIsAllPoints() {
+    func testAnswerWithoutSayItIsAllPoints() {
         let parts = AnswerParts.parse("• The LTP streams from the websocket.\n• Check `LiveData/index.ts`.")
         XCTAssertEqual(parts.keyPoints, ["The LTP streams from the websocket.", "Check LiveData/index.ts."])
         XCTAssertTrue(parts.script.isEmpty)

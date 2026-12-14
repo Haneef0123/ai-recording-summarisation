@@ -141,13 +141,13 @@ struct PanelView: View {
     private var healthColor: Color {
         if !session.running { return Theme.strokeTertiary }
         if session.notice != nil { return Theme.noticeText }
-        return session.mode == .repo || session.chatReady ? Theme.tagOk : Theme.strokeTertiary
+        return session.chatReady ? Theme.tagOk : Theme.strokeTertiary
     }
 
     private var healthHelp: String {
         if !session.running { return "Not listening" }
-        if session.notice != nil { return "Claude was slow; answers use the slower route" }
-        return session.mode == .repo || session.chatReady ? "Claude and Whisper are ready" : "Claude is starting"
+        if let notice = session.notice { return notice }
+        return session.chatReady ? "Claude and Whisper are ready" : "Claude is starting"
     }
 
     @ViewBuilder private func tag(_ text: String, _ color: Color, icon: String? = nil) -> some View {
@@ -253,7 +253,7 @@ struct PanelView: View {
             if card.text.hasPrefix("Claude failed") || (parts.keyPoints.isEmpty && parts.script.isEmpty && parts.code == nil) {
                 message(card.text.isEmpty ? "No answer" : card.text)
             } else if parts.script.isEmpty {
-                // Repo mode: only bullets, so they get the middle column
+                // only bullets (no Say it), so they get the middle column
                 HStack { Spacer(minLength: 0); bullets(parts.keyPoints, size: 16).frame(maxWidth: 640); Spacer(minLength: 0) }
             } else {
                 HStack(alignment: .top, spacing: 16) {
@@ -414,6 +414,9 @@ struct PanelView: View {
             Button("Explain") { Task { await session.explain() } }
                 .buttonStyle(Theme.SecondaryButtonStyle(isLoading: session.explaining))
                 .disabled(session.explaining)
+            iconButton("doc.on.clipboard", help: "Answer the question on the clipboard \u{00B7} \u{2303}\u{2325}V") {
+                Task { await session.askFromClipboard() }
+            }
             iconButton("gearshape", help: "Settings") { showSettings.toggle() }
                 .popover(isPresented: $showSettings) { settings }
         }
@@ -442,9 +445,12 @@ struct PanelView: View {
 
     private var settings: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("Mode", selection: $session.mode) {
-                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Use repo knowledge", isOn: $session.useRepoKnowledge)
+                let repos = RepoKnowledge.repos()
+                Text(repos.isEmpty ? "No notes found in huddle-notes/repo-knowledge" : repos.joined(separator: ", "))
+                    .font(Theme.bodyXSRegular).foregroundStyle(Theme.textSecondary)
+            }
             Toggle("Auto-answer", isOn: $session.autoAnswer)
             Toggle("Hide from share", isOn: $session.hideFromShare)
             VStack(alignment: .leading, spacing: 2) {
@@ -461,7 +467,7 @@ struct PanelView: View {
                 Text("See-through \u{00B7} \(Int((1 - session.opacity) * 100))%").font(Theme.bodyXSRegular)
                 Slider(value: $session.opacity, in: 0.4...1)
             }
-            Text("Keys when this panel is focused: \u{2193} \u{2191} move along the script, \u{2190} \u{2192} browse answers, 1\u{2013}9 pick, N newest, P pin, C copy the script, K copy the code, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2325}Space mute mic.")
+            Text("Keys when this panel is focused: \u{2193} \u{2191} move along the script, \u{2190} \u{2192} browse answers, 1\u{2013}9 pick, N newest, P pin, C copy the script, K copy the code, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2303}\u{2325}V answer the copied question, \u{2325}Space mute mic.")
                 .font(Theme.bodyXSRegular).foregroundStyle(Theme.textSecondary)
         }
         .font(Theme.bodySRegular)

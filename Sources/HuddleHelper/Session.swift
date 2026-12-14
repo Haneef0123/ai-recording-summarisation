@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -18,11 +19,6 @@ struct Explanation {
 
 /// How the panel is drawn: follow macOS, or force light or dark.
 enum Look: String, CaseIterable { case system = "System", light = "Light", dark = "Dark" }
-
-enum Mode: String, CaseIterable {
-    case repo = "Repo"  // explains using ui-pro-web-3
-    case interview = "Interview"  // general senior front-end answers, no repo
-}
 
 /// The transcript, plus the capture -> whisper pipeline that fills it.
 @MainActor @Observable
@@ -128,11 +124,19 @@ final class Session {
     var hideFromShare = (UserDefaults.standard.object(forKey: "hideFromShare") as? Bool) ?? true {
         didSet { UserDefaults.standard.set(hideFromShare, forKey: "hideFromShare") }
     }
-    var mode = Mode(rawValue: UserDefaults.standard.string(forKey: "mode") ?? "") ?? .repo {
-        didSet { UserDefaults.standard.set(mode.rawValue, forKey: "mode") }
+    // lets answers draw on the notes about your own repos; off sends Claude nothing about them
+    var useRepoKnowledge = (UserDefaults.standard.object(forKey: "useRepoKnowledge") as? Bool) ?? true {
+        didSet {
+            UserDefaults.standard.set(useRepoKnowledge, forKey: "useRepoKnowledge")
+            chat?.stop()  // the notes are part of the process's instructions, so the next question starts a new one
+            chat = nil
+            chatReady = false
+            if running { Task { await ensureChat()?.warmUp() } }
+        }
     }
+    private var knowledge: String? { useRepoKnowledge ? RepoKnowledge.prompt() : nil }
     @ObservationIgnored private var lastQA: (time: Date, q: String, a: String)?
-    @ObservationIgnored private var chat: ClaudeChat?  // Interview mode: one Claude process for the whole call
+    @ObservationIgnored private var chat: ClaudeChat?  // one Claude process for the whole call
     @ObservationIgnored private var sent: Set<UUID> = []  // lines the chat has already been given
     @ObservationIgnored private var asked: [String] = []  // question lines waiting for him to stop talking
     @ObservationIgnored private var askTask: Task<Void, Never>?
@@ -154,7 +158,7 @@ final class Session {
         lastQA = nil
         sent = []
         wake()
-        if mode == .interview { Task { await ensureChat()?.warmUp() } }  // pays the cold start before the first question
+        Task { await ensureChat()?.warmUp() }  // pays the cold start before the first question
         do { try await whisper.start() } catch {
             fputs("whisper-server failed: \(error)\n", stderr)
             running = false
@@ -201,11 +205,27 @@ final class Session {
         }
     }
 
-    /// `heard` is a question the lead asked (auto answer); nil means the button, shortcut or typed question.
+    /// What was copied, as a question: trimmed, cut at 4000 characters, nil when empty.
+    static func clipboardQuestion(_ raw: String?) -> String? {
+        let text = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : String(text.prefix(4000))
+    }
+
+    /// Answers the text on the clipboard like a spoken question, for one copied from the call's chat.
+    func askFromClipboard() async {
+        guard let q = Session.clipboardQuestion(NSPasteboard.general.string(forType: .string)) else {
+            notice = "Nothing copied. Select the question in the chat, press \u{2318}C, then try again."
+            return
+        }
+        await explain(heard: q)
+    }
+
+    /// `heard` is a question the lead asked (auto answer) or one copied from the chat; nil means the button,
+    /// shortcut or typed question.
     func explain(heard: String? = nil) async {
         guard !explaining else { return }  // shortcut: an auto answer is dropped while another one runs
-        guard !lines.isEmpty else { answer = "Nothing transcribed yet."; return }
         let q = heard ?? question.trimmingCharacters(in: .whitespaces)
+        guard heard != nil || !q.isEmpty || !lines.isEmpty else { answer = "Nothing transcribed yet."; return }
         if heard == nil { question = "" }
         explaining = true
         defer { explaining = false }
@@ -213,11 +233,13 @@ final class Session {
         notice = nil
         answerTitle = heard == nil ? "Explanation" : "He asked: \u{201C}\(q)\u{201D}"
         let began = Date()
-        let card = AnswerCard(time: began, question: q.isEmpty ? "The last minute of the call" : q)
+        // a copied question can be long, so the card shows only the start of it
+        let shown = q.count > 300 ? String(q.prefix(300)) + "\u{2026}" : q
+        let card = AnswerCard(time: began, question: q.isEmpty ? "The last minute of the call" : shown)
         cards.append(card)
         if cards.count > 10 { cards.removeFirst(cards.count - 10) }
         wake()
-        if mode == .interview { await interviewAnswer(q) } else { await repoAnswer(q, heard: heard) }
+        await askClaude(q)
         var readTime = 0.0
         if let i = cards.firstIndex(where: { $0.id == card.id }) {
             cards[i].text = answer
@@ -228,22 +250,12 @@ final class Session {
         wake(extra: readTime)  // the bar stays open while you read the script out
     }
 
-    private func repoAnswer(_ q: String, heard: String?) async {
-        let ask: String
-        if heard != nil { ask = "\(Claude.reply)\nQuestion: \(q)" }
-        else { ask = "\(Claude.explain)\n" + (q.isEmpty ? "Explain what was said in the last minute or so." : "Answer this question: \(q)") }
-        let prompt = "\(ask)\n\nCall so far:\n\(Notes.transcript(lines))"
-        do { answer = try await Claude.run(prompt) }
-        catch { answer = "Claude failed: \(error.localizedDescription)" }
-        explanations.append(Explanation(time: Date(), question: q, answer: answer))
-    }
-
-    /// The Claude process for Interview mode, started on first use and renewed after 25 questions so its
+    /// The Claude process, started on first use and renewed after 25 questions so its
     /// conversation cannot grow without limit. Nil if it cannot start.
     private func ensureChat() -> ClaudeChat? {
         if let chat, chat.alive, chat.turns < 25 { return chat }
         chat?.stop()
-        let next = Claude.interviewChat()
+        let next = Claude.interviewChat(knowledge: knowledge)
         do { try next.start() } catch { chat = nil; chatReady = false; return nil }
         chat = next
         chatReady = true
@@ -252,9 +264,9 @@ final class Session {
         return next
     }
 
-    /// Interview mode: a fast answer (Sonnet, no repo) from the running chat, which already knows the call so
+    /// A fast answer (Sonnet) from the running chat, which already knows the call so
     /// far and only gets the new lines. If the chat fails, one slow one-shot call answers instead.
-    private func interviewAnswer(_ q: String) async {
+    private func askClaude(_ q: String) async {
         let ask = q.isEmpty ? "Answer the interviewer's most recent question." : "Question: \(q)"
         do {
             guard let chat = ensureChat() else { throw ChatError.dead }
@@ -270,7 +282,7 @@ final class Session {
             // shortcut: "follow-up" is only "soon after the last answer", not same-topic
             let prev = lastQA.flatMap { Date().timeIntervalSince($0.time) < 120 ? $0 : nil }
             let earlier = prev.map { "\nEarlier you answered \"\($0.q)\" with:\n\($0.a)\n" } ?? ""
-            do { answer = try await Claude.interview("\(Claude.fast)\(earlier)\(ask)\(call)", model: "sonnet") }
+            do { answer = try await Claude.interview("\(Claude.fast)\(earlier)\(ask)\(call)", model: "sonnet", knowledge: knowledge) }
             catch { answer = "Claude failed: \(error.localizedDescription)" }
         }
         explanations.append(Explanation(time: Date(), question: q, answer: answer))
@@ -308,7 +320,7 @@ final class Session {
             asked = []
             pendingQuestion = ""
             // shortcut: a question inside the cooldown is skipped
-            guard Date().timeIntervalSince(lastAuto) > (mode == .interview ? 8 : 20) else { return }
+            guard Date().timeIntervalSince(lastAuto) > 8 else { return }
             lastAuto = Date()
             await explain(heard: q)
         }
@@ -322,9 +334,7 @@ final class Session {
         if !lines.isEmpty {
             let call = "\n\nCall:\n\(Notes.transcript(lines))"
             do {
-                summary = mode == .interview
-                    ? try await Claude.interview("\(Claude.interviewSummary)\(call)", model: "sonnet")
-                    : try await Claude.run("\(Claude.summary)\(call)")
+                summary = try await Claude.interview("\(Claude.interviewSummary)\(call)", model: "sonnet")
             } catch { summary = "**Summary failed:** \(error.localizedDescription)" }
         }
         let md = Notes.markdown(start: startedAt, end: Date(), summary: summary, explanations: explanations, lines: lines)
