@@ -62,17 +62,6 @@ final class TaskStateTests: XCTestCase {
         XCTAssertNil(session.task)
     }
 
-    func testTheBarDoesNotCollapseOverATask() {
-        let session = Session()
-        session.running = true
-        session.task = state()
-        session.collapse()
-        XCTAssertFalse(session.collapsed)
-        session.task = nil
-        session.collapse()
-        XCTAssertTrue(session.collapsed)
-    }
-
     func testTheColumnIsOnTheRightEdgeAtFullHeight() {
         let frame = AppDelegate.dockFrame(in: NSRect(x: 0, y: 24, width: 1440, height: 876))
         XCTAssertEqual(frame, NSRect(x: 1440 - 410 - 12, y: 36, width: 410, height: 852))

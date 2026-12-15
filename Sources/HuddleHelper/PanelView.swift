@@ -8,7 +8,6 @@ struct PanelView: View {
     @FocusState private var askFocused: Bool
     @State private var showTranscript = false
     @State private var showSettings = false
-    @State private var hovering = false
     @Environment(\.colorScheme) private var scheme
 
     private var lineCount: Int { session.shown?.parts.script.count ?? 0 }
@@ -22,18 +21,13 @@ struct PanelView: View {
         Font.custom("Inter", size: size * session.textScale).weight(weight)
     }
 
-    /// The pointer on the open bar, an open popover or a focused Ask field keeps it from collapsing.
-    private var holdOpen: Bool { !session.collapsed && (hovering || showSettings || showTranscript || askFocused) }
-
     var body: some View {
         Group {
             if session.task != nil {
                 TaskView(session: session)
-            } else if session.collapsed {
-                topBar(compact: true)
             } else {
                 VStack(spacing: 0) {
-                    topBar(compact: false)
+                    topBar
                     banners
                     questionLine
                     readingArea
@@ -42,10 +36,8 @@ struct PanelView: View {
                 }
             }
         }
-        .frame(minWidth: session.task == nil ? 720 : 380, maxWidth: .infinity, minHeight: session.collapsed ? 0 : 240, maxHeight: .infinity, alignment: .top)
+        .frame(minWidth: session.task == nil ? 720 : 380, maxWidth: .infinity, minHeight: 240, maxHeight: .infinity, alignment: .top)
         .background(Theme.backgroundDefault.opacity(session.opacity))
-        .onHover { hovering = $0 }
-        .onChange(of: holdOpen) { _, hold in session.holdOpen = hold }
         .focusable()  // click the panel once and these keys work; the global shortcuts do not need that
         .focusEffectDisabled()
         .onKeyPress(.leftArrow) { guard !askFocused else { return .ignored }; session.step(1); return .handled }
@@ -74,37 +66,26 @@ struct PanelView: View {
 
     // MARK: Top bar
 
-    /// The full top bar, or the thin strip the bar shrinks to when idle (`compact`).
-    private func topBar(compact: Bool) -> some View {
+    private var topBar: some View {
         HStack(spacing: 8) {
             if session.running {
                 tag(session.muted ? "MIC MUTED" : "LIVE", session.muted ? Theme.textSecondary : Theme.tagLive)
             }
             if session.hideFromShare { tag("HIDDEN", Theme.tagOk, icon: "eye.slash") }
-            else if compact { tag("VISIBLE TO SHARE", Theme.tagLive, icon: "eye") }  // the red banner is not in the strip
-            if compact { stripStatus.frame(maxWidth: .infinity, alignment: .leading) }
-            else { ticker.frame(maxWidth: .infinity, alignment: .leading) }
-            if !compact {
-                HStack(spacing: 10) {
-                    Button { session.bumpText(-0.1) } label: { Text("A−").font(inter(12, .semibold)) }
-                        .buttonStyle(.plain).help("Smaller text")
-                    Button { session.bumpText(0.1) } label: { Text("A+").font(inter(12, .semibold)) }
-                        .buttonStyle(.plain).help("Larger text")
-                }
-                .padding(.horizontal, 8).frame(height: 26)
-                .background(Theme.controlFill).clipShape(Theme.radius6)
-                .overlay(Theme.radius6.stroke(Theme.controlStroke, lineWidth: 1))
+            ticker.frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 10) {
+                Button { session.bumpText(-0.1) } label: { Text("A−").font(inter(12, .semibold)) }
+                    .buttonStyle(.plain).help("Smaller text")
+                Button { session.bumpText(0.1) } label: { Text("A+").font(inter(12, .semibold)) }
+                    .buttonStyle(.plain).help("Larger text")
             }
+            .padding(.horizontal, 8).frame(height: 26)
+            .background(Theme.controlFill).clipShape(Theme.radius6)
+            .overlay(Theme.radius6.stroke(Theme.controlStroke, lineWidth: 1))
             Circle().fill(healthColor).frame(width: 8, height: 8).help(healthHelp)
-            if !compact {
-                iconButton("text.alignleft", help: "Live transcript") { showTranscript.toggle() }
-                    .popover(isPresented: $showTranscript) { transcript }
-            }
+            iconButton("text.alignleft", help: "Live transcript") { showTranscript.toggle() }
+                .popover(isPresented: $showTranscript) { transcript }
             if session.running {
-                iconButton(compact ? "chevron.down" : "chevron.up",
-                           help: compact ? "Open the bar" : "Shrink to a strip; it opens again on his next question") {
-                    if compact { session.wake() } else { session.collapse() }
-                }
                 iconButton("mic.slash", help: "Mute your mic (\u{2325}Space)", active: session.muted) { session.toggleMute() }
                 Button("Stop") { Task { await session.toggle() } }.buttonStyle(Theme.PrimaryButtonStyle())
             } else {
@@ -131,14 +112,6 @@ struct PanelView: View {
         } else {
             Text(session.running ? "Listening…" : "Press Start (\u{2303}\u{2325}S) to begin").font(inter(12))
         }
-    }
-
-    /// One line for the collapsed strip: that it is listening, and when the last answer was.
-    private var stripStatus: some View {
-        let text = session.cards.last.map {
-            "Listening \u{00B7} \(session.cards.count) answered \u{00B7} last at \(Notes.ist($0.time, "HH:mm"))"
-        } ?? "Listening for a question\u{2026}"
-        return Text(text).font(inter(12)).lineLimit(1)
     }
 
     private var healthColor: Color {
@@ -500,13 +473,6 @@ struct PanelView: View {
             }
             Toggle("Auto-answer", isOn: $session.autoAnswer)
             Toggle("Hide from share", isOn: $session.hideFromShare)
-            VStack(alignment: .leading, spacing: 2) {
-                Toggle("Shrink to a strip when idle", isOn: $session.autoCollapse)
-                if session.autoCollapse {
-                    Text("After \(Int(session.collapseAfter)) s quiet, plus the time to read an answer").font(Theme.bodyXSRegular)
-                    Slider(value: $session.collapseAfter, in: 10...120, step: 5)
-                }
-            }
             Picker("Look", selection: $session.look) {
                 ForEach(Look.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented)
