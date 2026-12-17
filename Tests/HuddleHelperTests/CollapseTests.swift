@@ -20,6 +20,19 @@ final class CollapseTests: XCTestCase {
         XCTAssertTrue(s.collapsed)
     }
 
+    func testTheIdleTimerNeverShrinksAColumnWhileATaskIsOpen() async {
+        let s = listening()
+        var plan = TaskPlan(); plan.steps = [TaskStep(title: "A")]
+        s.task = TaskState(plan: plan, label: "x", sourceCard: UUID())
+        s.wake()  // this arms the idle timer
+        await pause()
+        XCTAssertFalse(s.collapsed, "a task keeps the panel open, however long it is idle")
+        s.task = nil
+        s.wake()
+        await pause()
+        XCTAssertTrue(s.collapsed, "and the bar goes back to collapsing when the task is over")
+    }
+
     func testStaysOpenWhileNotListening() async {
         let s = listening()
         s.running = false

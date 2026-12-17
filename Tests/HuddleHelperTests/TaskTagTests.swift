@@ -81,7 +81,7 @@ final class TaskTagTests: XCTestCase {
 
     func testPlanningWithNothingToPlanSaysSo() async {
         let session = Session()
-        await session.planBuild()
+        await session.startLiveCoding()
         XCTAssertNotNil(session.notice)
         XCTAssertTrue(session.cards.isEmpty)
     }

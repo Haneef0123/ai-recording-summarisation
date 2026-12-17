@@ -111,10 +111,48 @@ final class PanelSnapshotTests: XCTestCase {
         try render(answered, appearance: .darkAqua, to: "\(dir)/answered-dark-see-through-large.png")
     }
 
+    /// The right-hand column in its states.
     @MainActor
-    private func render(_ session: Session, appearance: NSAppearance.Name, to path: String, height: CGFloat = 340) throws {
+    func testTaskViewSnapshots() throws {
+        guard let dir = ProcessInfo.processInfo.environment["HH_SNAPSHOT_DIR"] else { throw XCTSkip("HH_SNAPSHOT_DIR not set") }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func task(current: Int, code upTo: Int, failed: Set<Int> = []) -> Session {
+            let s = Session()
+            s.opacity = 1; s.textScale = 1; s.hideFromShare = true
+            var plan = TaskPlan.parse(TaskPlanTests.stage1)
+            let codes = [TaskPlanTests.step1, TaskPlanTests.step2, TaskPlanTests.step3]
+            for i in 0..<min(upTo, 3) { plan.applyStep(i, codes[i]) }
+            if upTo > 3 { plan.applyWrapUp(TaskPlanTests.wrapUp) }
+            var state = TaskState(plan: plan, label: "Build a search box with autocomplete", sourceCard: UUID())
+            state.started = Date().addingTimeInterval(-14 * 60)
+            state.current = current
+            state.done = Set(0..<current)
+            state.failed = failed
+            s.task = state
+            return s
+        }
+        let writing = task(current: 2, code: 2)
+        let failed = task(current: 1, code: 1, failed: [1])
+        let wrap = task(current: 3, code: 4)
+        let interrupted = task(current: 1, code: 3)
+        var answer = card("What if there are 10,000 items?", text: "kind: concept; size: small; confidence: high\n**Key points**\n- Render only the visible rows\n- Keep the filter off the main thread\n**Say it**\nI would render only the rows on screen, a windowed list, and keep the filter off the main thread if it gets slow.")
+        interrupted.cards = [answer]
+        interrupted.task?.interruption = answer.id
+        let waiting = task(current: 1, code: 3)
+        answer.loading = true; answer.text = ""
+        waiting.cards = [answer]
+        waiting.task?.interruption = answer.id
+        for (name, session) in [("task-step", task(current: 1, code: 3)), ("task-writing", writing), ("task-failed", failed),
+                                ("task-wrap", wrap), ("task-interruption", interrupted), ("task-asking", waiting)] {
+            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 860, width: 410)
+            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 860, width: 410)
+        }
+    }
+
+    @MainActor
+    private func render(_ session: Session, appearance: NSAppearance.Name, to path: String, height: CGFloat = 340, width: CGFloat = 1000) throws {
         let view = NSHostingView(rootView: PanelView(session: session))
-        view.frame = NSRect(x: 0, y: 0, width: 1000, height: height)
+        view.frame = NSRect(x: 0, y: 0, width: width, height: height)
         view.appearance = NSAppearance(named: appearance)
 
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
