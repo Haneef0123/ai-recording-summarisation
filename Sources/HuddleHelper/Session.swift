@@ -175,6 +175,7 @@ final class Session {
         muted = false
         askTask?.cancel()  // no auto answer after Stop
         pendingQuestion = ""
+        clearTray()
         chat?.stop()
         chat = nil
         chatReady = false
@@ -220,13 +221,52 @@ final class Session {
         await explain(heard: q)
     }
 
-    /// `heard` is a question the lead asked (auto answer) or one copied from the chat; nil means the button,
-    /// shortcut or typed question.
-    func explain(heard: String? = nil) async {
+    /// Screens waiting to be answered together, for a task that is longer than one screen. Memory only.
+    static let trayLimit = 6
+    private(set) var tray: [Data] = []
+    @ObservationIgnored private var trayTimer: Task<Void, Never>?
+
+    /// False when the tray is full. The tray empties itself after 2 minutes.
+    @discardableResult func addToTray(_ png: Data) -> Bool {
+        guard tray.count < Session.trayLimit else { return false }
+        tray.append(png)
+        trayTimer?.cancel()
+        trayTimer = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 120 * 1_000_000_000)
+            if !Task.isCancelled { tray = [] }
+        }
+        return true
+    }
+
+    func clearTray() {
+        trayTimer?.cancel()
+        tray = []
+    }
+
+    /// Reads the front window (a question or task on a page or in the chat). `add` only puts the screen in the
+    /// tray; otherwise the tray and this screen are answered together. Pictures go to Claude and are not kept.
+    func askFromScreen(add: Bool = false) async {
+        guard add || !explaining else { return }
+        do {
+            let png = try await WindowShot.capture()
+            if add {
+                if addToTray(png) { wake() } else { notice = "The tray is full (\(Session.trayLimit) screens). Press the camera button to answer them." }
+            } else {
+                let shots = tray + [png]
+                clearTray()
+                await explain(images: shots)
+            }
+        } catch { notice = error.localizedDescription }
+    }
+
+    /// `heard` is a question the lead asked (auto answer) or one copied from the chat; `images` are screenshots to
+    /// answer; with neither, it is the button, shortcut or typed question.
+    func explain(heard: String? = nil, images: [Data] = []) async {
         guard !explaining else { return }  // shortcut: an auto answer is dropped while another one runs
-        let q = heard ?? question.trimmingCharacters(in: .whitespaces)
-        guard heard != nil || !q.isEmpty || !lines.isEmpty else { answer = "Nothing transcribed yet."; return }
-        if heard == nil { question = "" }
+        let q = images.isEmpty ? (heard ?? question.trimmingCharacters(in: .whitespaces))
+            : images.count == 1 ? "From screenshot" : "From \(images.count) screenshots"
+        guard heard != nil || !images.isEmpty || !q.isEmpty || !lines.isEmpty else { answer = "Nothing transcribed yet."; return }
+        if heard == nil && images.isEmpty { question = "" }
         explaining = true
         defer { explaining = false }
         answer = ""  // the card shows a spinner until the new answer arrives, not the previous answer
@@ -239,7 +279,7 @@ final class Session {
         cards.append(card)
         if cards.count > 10 { cards.removeFirst(cards.count - 10) }
         wake()
-        await askClaude(q)
+        await askClaude(q, images: images)
         var readTime = 0.0
         if let i = cards.firstIndex(where: { $0.id == card.id }) {
             cards[i].text = answer
@@ -266,17 +306,25 @@ final class Session {
 
     /// A fast answer (Sonnet) from the running chat, which already knows the call so
     /// far and only gets the new lines. If the chat fails, one slow one-shot call answers instead.
-    private func askClaude(_ q: String) async {
-        let ask = q.isEmpty ? "Answer the interviewer's most recent question." : "Question: \(q)"
+    private func askClaude(_ q: String, images: [Data]) async {
+        let ask = !images.isEmpty
+            ? (images.count == 1 ? "The attached image is a screenshot" : "The attached images are screenshots, in order (each may overlap the one before),")
+                + " of the window I am looking at during the interview. Answer what is being asked; for a coding task, solve it fully. If they show no question, say so in the first Key points bullet."
+            : q.isEmpty ? "Answer the interviewer's most recent question." : "Question: \(q)"
         do {
             guard let chat = ensureChat() else { throw ChatError.dead }
             let fresh = lines.filter { !sent.contains($0.id) }
             sent.formUnion(fresh.map(\.id))
-            answer = try await chat.ask("New in the call since your last answer:\n\(Notes.transcript(fresh))\n\n\(ask)")
+            answer = try await chat.ask("New in the call since your last answer:\n\(Notes.transcript(fresh))\n\n\(ask)", images: images)
         } catch {
             chat?.stop()  // the next question starts a new process
             chat = nil
             chatReady = false
+            if !images.isEmpty {  // the slower route cannot take a picture
+                answer = "Claude failed: it did not answer in time, and a screenshot cannot use the slower route. Press the button again."
+                explanations.append(Explanation(time: Date(), question: q, answer: answer))
+                return
+            }
             notice = "Claude was slow, so this answer took the longer route."
             let call = "\n\nCall so far:\n\(Notes.transcript(lines))"
             // shortcut: "follow-up" is only "soon after the last answer", not same-topic
