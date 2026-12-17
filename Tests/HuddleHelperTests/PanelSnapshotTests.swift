@@ -57,6 +57,12 @@ final class PanelSnapshotTests: XCTestCase {
         thinking.cards = earlier + [card("How would you handle a large list?", text: "", seconds: nil, loading: true)]
         let newer = try session(); newer.cards = earlier + [now]; newer.select(earlier[2].id)
         let tray = try session(); tray.cards = earlier + [now]; tray.addToTray(Data([1])); tray.addToTray(Data([2]))
+        let railOnly = try session(); railOnly.cards = earlier + [now]; railOnly.toggleCollapse()
+        let railWaiting = try session(); railWaiting.cards = earlier; railWaiting.toggleCollapse(); railWaiting.cards = earlier + [now]
+        for (name, session) in [("collapsed", railOnly), ("collapsed-answer-waiting", railWaiting)] {
+            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 300, width: 44)
+            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 300, width: 44)
+        }
         let working = try session()
         var workingCard = card("Plan \u{00B7} From 3 screenshots", text: "", seconds: nil, loading: true)
         workingCard.isPlan = true
@@ -153,17 +159,17 @@ final class PanelSnapshotTests: XCTestCase {
         let reworking = task(current: 1, code: 3)
         reworking.task?.reworking = true
         for (name, session) in [("task-rework-offer", offer), ("task-rework-edits", reworked), ("task-reworking", reworking), ("task-suggested", suggested)] {
-            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 860, width: 410)
-            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 860, width: 410)
+            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 860, width: 454)
+            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 860, width: 454)
         }
         for (name, session) in [("task-checked", checked), ("task-looking", looking)] {
-            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 980, width: 410)
-            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 980, width: 410)
+            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 980, width: 454)
+            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 980, width: 454)
         }
         for (name, session) in [("task-step", task(current: 1, code: 3)), ("task-writing", writing), ("task-failed", failed),
                                 ("task-wrap", wrap), ("task-interruption", interrupted), ("task-asking", waiting)] {
-            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 860, width: 410)
-            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 860, width: 410)
+            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 860, width: 454)
+            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 860, width: 454)
         }
     }
 

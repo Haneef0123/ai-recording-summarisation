@@ -64,7 +64,7 @@ final class TaskStateTests: XCTestCase {
 
     func testTheColumnIsOnTheRightEdgeAtFullHeight() {
         let frame = AppDelegate.dockFrame(in: NSRect(x: 0, y: 24, width: 1440, height: 876))
-        XCTAssertEqual(frame, NSRect(x: 1440 - 410 - 12, y: 36, width: 410, height: 852))
+        XCTAssertEqual(frame, NSRect(x: 1440 - 454 - 12, y: 36, width: 454, height: 852))
         XCTAssertGreaterThanOrEqual(AppDelegate.dockFrame(in: NSRect(x: 0, y: 0, width: 800, height: 300)).height, 400)
     }
 }

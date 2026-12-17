@@ -97,7 +97,7 @@ Decided later with the user; these replace the v1 rows above where they differ.
 | Answers | General senior front-end answers (React and TypeScript). Key points plus a Say it script. Sonnet (Haiku was about 1.3 s faster per answer: 1.7 s against 3.0 s in a 12-answer test). Summary at the end uses Sonnet. For a question that asks for code, a "Code" section (one JavaScript block, a complete solution) replaces the Key points and "Say it" walks through it; Claude decides from the question, and the prompt says never to include code otherwise. There is no "deeper answer" (it was built, then removed). |
 | Streaming | v1 left it out. The app now keeps one long-running `claude -p` process (`ClaudeChat`) with stream-json input, which removes the CLI start-up from each answer. Words arrive at once at the end of an answer, not gradually. A failed or silent process falls back to a one-shot call. |
 | Speed | The four env vars in `Claude.swift` (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_AUTOUPDATER`, `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`) cut about 3 s from each call. |
-| Mute | A button and ⌥Space drop what the microphone hears (`Me`). The call audio (`Them`) is not muted. |
+| Mute | A button and ⌘M (a global shortcut, so it takes Minimize from every app while the app runs) drop what the microphone hears (`Me`). The call audio (`Them`) is not muted. |
 | Hide from share | Panel only (not the menu bar icon). On by default, switchable. Relies on a macOS window setting that is OS-version dependent. |
 | Microphone | The silence threshold follows the room's quietest level (0.002 to 0.01 RMS), so a phone speaker heard through the mic is not dropped. |
 

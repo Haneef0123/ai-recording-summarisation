@@ -34,6 +34,11 @@ final class Session {
     var answerTitle = "Explanation"  // "He asked: ..." for an auto answer
     var autoAnswer = true  // answer his questions without a button press
     var muted = false  // drops what the mic hears (Me); the call audio (Them) carries on
+    /// The panel is shrunk to its rail, to see what is under it. Only you collapse it; it never collapses itself. Never saved.
+    var collapsed = false
+    @ObservationIgnored private var seenCard: UUID?  // the newest answer when it was collapsed
+    /// An answer arrived while collapsed: the expand button shows a dot.
+    var answerWaiting: Bool { collapsed && cards.last?.id != seenCard }
     var cards: [AnswerCard] = []  // the last 10 answers, oldest first; relaxed for tests
     var viewingID: UUID?  // nil follows the newest answer; set when you pin or pick an older one
     var notice: String?  // a warning for the banner, for example a slow answer
@@ -155,6 +160,28 @@ final class Session {
         running = false
     }
 
+    /// Move mode: the arrow keys move the panel. It ends by itself after a few idle seconds, so the arrows are never taken for long.
+    var moving = false
+    @ObservationIgnored private var moveTimer: Task<Void, Never>?
+    static let moveIdleSeconds: UInt64 = 5
+
+    func setMoving(_ on: Bool) {
+        moving = on
+        moveTimer?.cancel()
+        guard on else { return }
+        moveTimer = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: Session.moveIdleSeconds * 1_000_000_000)
+            if !Task.isCancelled { moving = false }
+        }
+    }
+    func toggleMove() { setMoving(!moving) }
+    func keepMoving() { if moving { setMoving(true) } }
+
+    func toggleCollapse() {
+        collapsed.toggle()
+        seenCard = cards.last?.id
+    }
+
     func toggle() async {
         if running { await stop(); await finish() } else { await start() }
     }
@@ -266,6 +293,7 @@ final class Session {
             notice = "No build task to start. Ask about it first, or capture the screens again."
             return
         }
+        collapsed = false  // the task moves the panel to its column
         dismissPlan(card.id)
         taskBusy = true
         let label = source.images.isEmpty ? String(source.question.prefix(60))
@@ -546,6 +574,7 @@ final class Session {
     /// Closes the task: what was written goes to the notes, and the bar comes back.
     func endTask() {
         guard let state = task else { return }
+        collapsed = false
         stepRunner?.cancel()
         stepRunner = nil
         suggestExpiry?.cancel()

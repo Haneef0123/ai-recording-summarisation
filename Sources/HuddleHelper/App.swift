@@ -3,6 +3,7 @@ import Carbon
 import SwiftUI
 
 private var hotKeyHandler: ((UInt32) -> Void)?
+private var hotKeyReleased: ((UInt32) -> Void)?
 
 @main
 @MainActor
@@ -60,10 +61,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggleItem = NSMenuItem(title: "", action: #selector(toggle), keyEquivalent: "s")
     private var panelDocked = false
+    private var panelCollapsed = false
+    private var moveKeys: [EventHotKeyRef] = []
+    private var repeatTask: Task<Void, Never>?
+    private var expandedFrame: NSRect?  // the panel's frame before it was collapsed to its rail
     private var barFrame: NSRect?  // where the bar was before a task moved it to the right-hand column
 
     /// The right-hand column for a task: full height of the usable screen, on its right edge.
-    static func dockFrame(in area: NSRect, width: CGFloat = 410) -> NSRect {
+    static func dockFrame(in area: NSRect, width: CGFloat = 454) -> NSRect {  // 410 for the task plus the 44 rail
         NSRect(x: area.maxX - width - 12, y: area.minY + 12, width: width, height: max(400, area.height - 24))
     }
 
@@ -75,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.title = "Huddle Helper"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true  // the bar's own background shows through to the panel
-        panel.minSize = NSSize(width: 720, height: 240)
+        panel.minSize = NSSize(width: 720, height: 300)
         panel.isOpaque = false  // the panel's background can be see-through; its text stays solid
         panel.backgroundColor = .clear
         panel.isReleasedWhenClosed = false  // closing only hides it
@@ -113,26 +118,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case 7: await self.session.startLiveCoding()
             case 8: self.session.nextStep()
             case 9: self.session.previousStep()
+            case 10: self.session.toggleCollapse()
+            case 11: self.session.toggleMove()
+            case 12...19: self.press(id)
+            case 20: self.session.setMoving(false)
             default: await self.session.explain()
             }
         } }
         register(kVK_ANSI_S, id: 1)
         register(kVK_ANSI_E, id: 2)
-        register(kVK_Space, id: 3, modifiers: optionKey)  // Option+Space mutes the mic
+        register(kVK_ANSI_M, id: 3, modifiers: cmdKey)  // Command+M mutes the mic (it takes Minimize from every app while this runs)
         register(kVK_ANSI_V, id: 4)  // Ctrl+Option+V answers the question on the clipboard
         register(kVK_ANSI_W, id: 5)  // Ctrl+Option+W answers what the front window shows
         register(kVK_ANSI_K, id: 7)  // Ctrl+Option+K starts live coding on the build the card is offering
         register(kVK_ANSI_RightBracket, id: 8)  // Ctrl+Option+] is Done, next
         register(kVK_ANSI_LeftBracket, id: 9)  // Ctrl+Option+[ goes back a step
+        register(kVK_Space, id: 10, modifiers: optionKey)  // Option+Space collapses the panel to its rail, and opens it again
+        register(kVK_ANSI_M, id: 11, modifiers: optionKey)  // Option+M starts and ends move mode, where the arrow keys move the panel (it takes the µ that Option+M types)
         register(kVK_ANSI_W, id: 6, modifiers: controlKey | optionKey | shiftKey)  // plus Shift only adds the screen to the tray
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        // a held hotkey sends no repeats, so the arrows repeat themselves between the press and the release
+        hotKeyReleased = { _ in Task { @MainActor in self.repeatTask?.cancel() } }
+        var spec = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                    EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var id = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                               nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-            hotKeyHandler?(id.id)
+            if GetEventKind(event) == UInt32(kEventHotKeyReleased) { hotKeyReleased?(id.id) } else { hotKeyHandler?(id.id) }
             return noErr
-        }, 1, &spec, nil, nil)
+        }, 2, &spec, nil, nil)
     }
 
     private func setUpMenu() {
@@ -151,6 +165,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggle() { Task { await session.toggle() } }
 
     @objc private func openPanel() {
+        session.collapsed = false
+        session.setMoving(false)
         NSApp.activate(ignoringOtherApps: true)  // so the question field can take keyboard input
         panel.orderFrontRegardless()
         panel.makeKey()
@@ -168,17 +184,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panelDocked = docked
         if docked {
             barFrame = panel.frame
-            panel.minSize = NSSize(width: 380, height: 400)
+            panel.minSize = NSSize(width: 424, height: 400)
             if let area = (panel.screen ?? NSScreen.main)?.visibleFrame {
                 panel.setFrame(Self.dockFrame(in: area), display: true, animate: true)
             }
         } else {
-            panel.minSize = NSSize(width: 720, height: 240)
+            panel.minSize = NSSize(width: 720, height: 300)
             if let frame = barFrame { panel.setFrame(frame, display: true, animate: true) }
         }
     }
 
+    /// Collapsing shrinks the panel to its rail, keeping its left edge and top; opening puts the old frame back.
+    private func applyCollapse() {
+        guard session.collapsed != panelCollapsed else { return }
+        panelCollapsed = session.collapsed
+        if panelCollapsed {
+            expandedFrame = panel.frame
+            panel.minSize = NSSize(width: 44, height: 150)
+            let f = panel.frame
+            panel.setFrame(NSRect(x: f.minX, y: f.maxY - 300, width: 44, height: 300), display: true, animate: true)
+        } else {
+            panel.minSize = panelDocked ? NSSize(width: 424, height: 400) : NSSize(width: 720, height: 300)
+            if let size = expandedFrame?.size {  // keep the strip's left edge and top, as collapsing did
+                let f = panel.frame
+                panel.setFrame(NSRect(x: f.minX, y: f.maxY - size.height, width: size.width, height: size.height), display: true, animate: true)
+            }
+        }
+    }
+
     private func refresh() {
+        applyMove()
+        applyCollapse()  // before the dock, so a task that starts or ends while collapsed docks from the open frame
         applyDock()
         panel.sharingType = session.hideFromShare ? .none : .readOnly
         for window in NSApp.windows { ShareHiding.apply(window, hide: session.hideFromShare, panel: panel) }
@@ -195,11 +231,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) { refresh() }
 
-    private func register(_ key: Int, id: UInt32, modifiers: Int = controlKey | optionKey) {
+    @discardableResult
+    private func register(_ key: Int, id: UInt32, modifiers: Int = controlKey | optionKey) -> EventHotKeyRef? {
         var ref: EventHotKeyRef?
         RegisterEventHotKey(UInt32(key), UInt32(modifiers),
                             EventHotKeyID(signature: OSType(0x4848_4C50), id: id),
                             GetApplicationEventTarget(), 0, &ref)
+        return ref
+    }
+
+    /// The panel moved by `dx`, `dy` (up is positive). Like a mouse drag it may go past the sides and the bottom, but at least
+    /// `keep` points stay in view (the rail) so it can always be found, and it stays under the menu bar.
+    static func nudged(_ frame: NSRect, dx: CGFloat, dy: CGFloat, in area: NSRect, keep: CGFloat = 44) -> NSRect {
+        var f = frame
+        f.origin.x = min(max(f.origin.x + dx, area.minX - (f.width - keep)), area.maxX - keep)
+        f.origin.y = min(max(f.origin.y + dy, area.minY - (f.height - keep)), area.maxY - f.height)
+        return f
+    }
+
+    /// Plain arrows move 20 points, with Shift 100. Ids 12 to 15 are left, right, up, down; 16 to 19 the same with Shift.
+    private func nudge(_ id: UInt32) {
+        let area = NSScreen.screens.map(\.visibleFrame).reduce(NSRect.null) { $0.union($1) }  // all screens, so it can cross to another
+        guard session.moving, !area.isNull else { return }
+        let step: CGFloat = id >= 16 ? 100 : 20
+        let (dx, dy): (CGFloat, CGFloat) = switch (id - 12) % 4 {
+        case 0: (-step, 0)
+        case 1: (step, 0)
+        case 2: (0, step)
+        default: (0, -step)
+        }
+        panel.setFrame(Self.nudged(panel.frame, dx: dx, dy: dy, in: area), display: true)
+        session.keepMoving()
+    }
+
+    /// One step now; a key still held after a third of a second keeps stepping until it is released (or 4 seconds, if a release is lost).
+    private func press(_ id: UInt32) {
+        nudge(id)
+        repeatTask?.cancel()
+        repeatTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            let interval: UInt64 = id >= 16 ? 120_000_000 : 30_000_000
+            let end = Date().addingTimeInterval(4)
+            while !Task.isCancelled, session.moving, Date() < end {
+                nudge(id)
+                try? await Task.sleep(nanoseconds: interval)
+            }
+        }
+    }
+
+    /// The arrow keys and Esc are taken only while move mode is on.
+    private func applyMove() {
+        if session.moving, moveKeys.isEmpty {
+            for (i, key) in [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow].enumerated() {
+                if let r = register(key, id: UInt32(12 + i), modifiers: 0) { moveKeys.append(r) }
+                if let r = register(key, id: UInt32(16 + i), modifiers: shiftKey) { moveKeys.append(r) }
+            }
+            if let r = register(kVK_Escape, id: 20, modifiers: 0) { moveKeys.append(r) }
+        } else if !session.moving, !moveKeys.isEmpty {
+            moveKeys.forEach { UnregisterEventHotKey($0) }
+            moveKeys = []
+            repeatTask?.cancel()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

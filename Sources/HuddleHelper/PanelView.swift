@@ -8,6 +8,7 @@ struct PanelView: View {
     @FocusState private var askFocused: Bool
     @State private var showTranscript = false
     @State private var showSettings = false
+    @State private var grab: DragStart?
     @Environment(\.colorScheme) private var scheme
 
     private var lineCount: Int { session.shown?.parts.script.count ?? 0 }
@@ -22,8 +23,11 @@ struct PanelView: View {
     }
 
     var body: some View {
-        Group {
-            if session.task != nil {
+        HStack(spacing: 0) {
+            rail
+            if session.collapsed {
+                EmptyView()
+            } else if session.task != nil {
                 TaskView(session: session)
             } else {
                 VStack(spacing: 0) {
@@ -36,8 +40,9 @@ struct PanelView: View {
                 }
             }
         }
-        .frame(minWidth: session.task == nil ? 720 : 380, maxWidth: .infinity, minHeight: 240, maxHeight: .infinity, alignment: .top)
+        .frame(minWidth: session.collapsed ? 44 : session.task == nil ? 720 : 424, maxWidth: .infinity, minHeight: session.collapsed ? 150 : 300, maxHeight: .infinity, alignment: .top)
         .background(Theme.backgroundDefault.opacity(session.opacity))
+        .onChange(of: session.collapsed) { showTranscript = false; showSettings = false }  // a popover is its own window and would be left behind
         .focusable()  // click the panel once and these keys work; the global shortcuts do not need that
         .focusEffectDisabled()
         .onKeyPress(.leftArrow) { guard !askFocused else { return .ignored }; session.step(1); return .handled }
@@ -64,6 +69,67 @@ struct PanelView: View {
         }
     }
 
+    // MARK: Rail
+
+    /// The controls, down the left edge: the shortest reach from an editor, and clear of the close button above it.
+    private var rail: some View {
+        VStack(spacing: 6) {
+            iconButton(session.running ? "stop.fill" : "play.fill",
+                       help: (session.running ? "Stop" : "Start") + " \u{00B7} \u{2303}\u{2325}S", active: true) {
+                Task { await session.toggle() }
+            }
+            iconButton("text.alignleft", help: "Live transcript") { showTranscript.toggle() }
+                .popover(isPresented: $showTranscript) { transcript }
+            if session.running {
+                iconButton("mic.slash", help: "Mute your mic (\u{2318}M)", active: session.muted) { session.toggleMute() }
+            }
+            iconButton("doc.on.clipboard", help: "Answer the question on the clipboard \u{00B7} \u{2303}\u{2325}V") {
+                Task { await session.askFromClipboard() }
+            }
+            iconButton("camera.viewfinder", help: "Answer what the front window shows \u{00B7} \u{2303}\u{2325}W. Shift-click or \u{2303}\u{2325}\u{21E7}W adds this screen first, to answer several screens together.") {
+                let add = NSEvent.modifierFlags.contains(.shift)
+                Task { await session.askFromScreen(add: add) }
+            }
+            Spacer(minLength: 0)
+            iconButton(session.collapsed ? "chevron.right" : "chevron.left",
+                       help: (session.collapsed ? "Open the panel" : "Collapse the panel to this rail") + " \u{00B7} \u{2325}Space") {
+                session.toggleCollapse()
+            }
+            .overlay(alignment: .topTrailing) {
+                if session.answerWaiting { Circle().fill(Theme.tagOk).frame(width: 8, height: 8).offset(x: 3, y: -3) }
+            }
+            iconButton("gearshape", help: "Settings") { showSettings.toggle() }
+                .popover(isPresented: $showSettings) { settings }
+            dragHandle
+        }
+        .padding(.top, 34).padding(.bottom, 10).padding(.horizontal, 8)  // the top padding clears the close button
+        .frame(width: 44).frame(maxHeight: .infinity)
+        .background(Theme.barBackground.opacity(session.opacity))
+        .overlay(alignment: .trailing) { Rectangle().fill(Theme.strokeSecondary).frame(width: 1) }
+    }
+
+    /// The last button: press and drag it to move the panel, which is hard to grab anywhere else on black.
+    private var dragHandle: some View {
+        Image(systemName: "line.3.horizontal").font(.system(size: 13))
+        .frame(width: 28, height: 26)
+        .foregroundStyle(session.moving ? Theme.onSelected : Theme.textSecondary)
+        .background(session.moving ? Theme.textSecondary : Theme.controlFill).clipShape(Theme.radius6)
+        .overlay(Theme.radius6.stroke(session.moving ? Theme.textSecondary : Theme.controlStroke, lineWidth: 1))
+        .help("Drag to move the panel, or press \u{2325}M and use the arrow keys (Shift for bigger steps, Esc to stop)")
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { _ in moveWindow() }
+            .onEnded { _ in grab = nil })
+    }
+
+    /// Moves the panel by how far the mouse has gone since the press, on screen coordinates so the moving window does not skew it.
+    private func moveWindow() {
+        guard let window = NSApp.windows.first(where: { $0.title == "Huddle Helper" }) else { return }
+        let mouse = NSEvent.mouseLocation
+        let start = grab ?? DragStart(mouse: mouse, origin: window.frame.origin)
+        grab = start
+        window.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y))
+    }
+
     // MARK: Top bar
 
     private var topBar: some View {
@@ -83,17 +149,9 @@ struct PanelView: View {
             .background(Theme.controlFill).clipShape(Theme.radius6)
             .overlay(Theme.radius6.stroke(Theme.controlStroke, lineWidth: 1))
             Circle().fill(healthColor).frame(width: 8, height: 8).help(healthHelp)
-            iconButton("text.alignleft", help: "Live transcript") { showTranscript.toggle() }
-                .popover(isPresented: $showTranscript) { transcript }
-            if session.running {
-                iconButton("mic.slash", help: "Mute your mic (\u{2325}Space)", active: session.muted) { session.toggleMute() }
-                Button("Stop") { Task { await session.toggle() } }.buttonStyle(Theme.PrimaryButtonStyle())
-            } else {
-                Button("Start") { Task { await session.toggle() } }.buttonStyle(Theme.PrimaryButtonStyle())
-            }
         }
         .foregroundStyle(Theme.textSecondary)
-        .padding(.leading, 30).padding(.trailing, 12).padding(.vertical, 6)  // room for the close button
+        .padding(.horizontal, 12).padding(.vertical, 6)
         .background(Theme.barBackground.opacity(session.opacity))
         .overlay(alignment: .bottom) { hairline }
     }
@@ -412,16 +470,7 @@ struct PanelView: View {
             Button("Explain") { Task { await session.explain() } }
                 .buttonStyle(Theme.SecondaryButtonStyle(isLoading: session.explaining))
                 .disabled(session.explaining)
-            iconButton("doc.on.clipboard", help: "Answer the question on the clipboard \u{00B7} \u{2303}\u{2325}V") {
-                Task { await session.askFromClipboard() }
-            }
             if !session.tray.isEmpty { trayChip }
-            iconButton("camera.viewfinder", help: "Answer what the front window shows \u{00B7} \u{2303}\u{2325}W. Shift-click or \u{2303}\u{2325}\u{21E7}W adds this screen first, to answer several screens together.") {
-                let add = NSEvent.modifierFlags.contains(.shift)
-                Task { await session.askFromScreen(add: add) }
-            }
-            iconButton("gearshape", help: "Settings") { showSettings.toggle() }
-                .popover(isPresented: $showSettings) { settings }
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(Theme.barBackground.opacity(session.opacity))
@@ -480,7 +529,7 @@ struct PanelView: View {
                 Text("See-through \u{00B7} \(Int((1 - session.opacity) * 100))%").font(Theme.bodyXSRegular)
                 Slider(value: $session.opacity, in: 0.4...1)
             }
-            Text("Keys when this panel is focused: \u{2193} \u{2191} move along the script, \u{2190} \u{2192} browse answers, 1\u{2013}9 pick, N newest, P pin, C copy the script, K copy the code, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2303}\u{2325}V answer the copied question, \u{2303}\u{2325}W answer the front window (add \u{21E7} to collect screens first), \u{2303}\u{2325}K start live coding on a build the card offers (during a task: \u{2303}\u{2325}] done, next, \u{2303}\u{2325}[ back, \u{2303}\u{2325}W check my code, \u{2303}\u{2325}\u{21E7}W add a screen), \u{2325}Space mute mic.")
+            Text("Keys when this panel is focused: \u{2193} \u{2191} move along the script, \u{2190} \u{2192} browse answers, 1\u{2013}9 pick, N newest, P pin, C copy the script, K copy the code, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2303}\u{2325}V answer the copied question, \u{2303}\u{2325}W answer the front window (add \u{21E7} to collect screens first), \u{2303}\u{2325}K start live coding on a build the card offers (during a task: \u{2303}\u{2325}] done, next, \u{2303}\u{2325}[ back, \u{2303}\u{2325}W check my code, \u{2303}\u{2325}\u{21E7}W add a screen), \u{2318}M mute mic, \u{2325}Space collapse the panel to its rail, press again to open it, \u{2325}M move the panel with the arrow keys (Shift for bigger steps, Esc to stop).")
                 .font(Theme.bodyXSRegular).foregroundStyle(Theme.textSecondary)
         }
         .font(Theme.bodySRegular)
@@ -514,3 +563,5 @@ struct PanelView: View {
         }
     }
 }
+
+private struct DragStart { let mouse: NSPoint; let origin: NSPoint }

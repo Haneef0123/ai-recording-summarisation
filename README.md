@@ -77,17 +77,20 @@ Closing the panel only hides it; listening continues and both shortcuts keep wor
 | ⌃⌥K | Start live coding on the build the card is offering |
 | ⌃⌥] and ⌃⌥[ | During a task: Done, next, and Back |
 | ⌃⌥W and ⌃⌥⇧W | During a task: Check my code, and Add screen |
-| ⌥Space | Mute or unmute your microphone |
+| ⌘M | Mute or unmute your microphone. It replaces Minimize in every app while Huddle Helper runs |
+| ⌥Space | Collapse the panel to its left rail, or open it again |
+| ⌥M | Move mode: the arrow keys move the panel 20 points (Shift: 100), and holding one keeps moving it. Esc or ⌥M ends it, and it ends by itself after 5 idle seconds. The arrows are taken from other apps only meanwhile |
 
 ## Answers and controls
 
 - **How it answers.** It keeps one `claude` process running for the whole call (Sonnet), so an answer takes about 6 seconds after the question ends (about 1.3 s of that is Sonnet being slower than Haiku, which was used before). For a coding question ("write a debounce function") the card shows a full JavaScript solution in place of the Key points, with the spoken walk-through beside it; K copies the code. The end-of-call summary uses Sonnet.
 - **Repo knowledge.** Put notes about your repos in `~/Documents/huddle-notes/repo-knowledge/<repo>/`: a `digest.md` (required, loaded into Claude's instructions at Start), a `glossary.md` (loaded too), and optionally an `overview.md` and `index/*.md` that Claude reads when the digest is not enough. Every subfolder with a `digest.md` counts. When a question is about those repos, the answer is in the first person, built from the notes plus general senior judgment; if the notes do not cover it, the first Key points bullet says "Not in repo notes". The **Use repo knowledge** switch (settings, on by default) turns this off: then Claude gets nothing about your repos and has no tools. These notes live outside this git repo and must not be committed.
 - **Auto-answer** switch: turn off to answer only when you press Explain.
-- **Mute** button or ⌥Space: stops listening to your own microphone (`Me`). The call audio keeps going.
+- **Mute** button or ⌘M: stops listening to your own microphone (`Me`). The call audio keeps going.
 - **The reading bar.** The panel is a wide, short bar (1000×340) that opens at the top centre of the screen, close to the webcam. The question is on top, **Key points** on the left, the **Say it** script in a narrow centred column (its first sentence is bold and tinted, so it is easy to start on), and the speaking time, **Copy** and **Pin** on the right. Earlier answers are numbered **History** chips along the bottom and are never replaced. If a new answer arrives while you are reading an older or pinned one, a "New:" banner offers a jump. A red bar warns when Hide from share is off, and an amber one when Claude was slow.
 - **Panel keys** (click the panel once so it has focus): ← → browse answers, 1–9 pick one, N newest, P pin, C copy the script, H toggle Hide from share. A− and A+ change the text size.
-- **Settings** (gear icon): Use repo knowledge, Auto-answer, Hide from share, Look (Dark by default, or Light or System), and a see-through slider for the panel background (the text stays solid).
+- **The left rail.** The controls are a column of icons down the left edge: Start or Stop, transcript, mute (while listening), the clipboard question, the screenshot, collapse, settings and a drag handle (press and drag it to move the panel). Collapse (or ⌥Space) shrinks the panel to just the rail, so the page under it can be read and clicked; it only collapses when you ask, and a green dot on the arrow means an answer arrived meanwhile. Starting or ending a live coding task opens it again.
+- **Settings** (gear icon in the rail): Use repo knowledge, Auto-answer, Hide from share, Look (Dark by default, or Light or System), and a see-through slider for the panel background (the text stays solid).
 - **Hide from share** switch (on by default): keeps the panel out of screen shares, recordings and screenshots, while you still see it. It uses a macOS window setting that behaves differently across macOS versions and sharing apps, so test it with your own share first.
 
 ## Configuration
