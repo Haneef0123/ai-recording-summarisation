@@ -10,6 +10,13 @@ struct TaskState: Equatable {
     var done: Set<Int> = []
     var failed: Set<Int> = []  // pages whose code could not be written; the last page is the wrap-up
     var interruption: UUID?  // a live answer shown over the task
+    var lastCheck: CheckResult?  // the look at the editor that is shown over the task
+    var checks: [CheckResult] = []
+    var met: Set<Int> = []  // requirement numbers (from 1) the editor has been seen to meet
+    var seenFiles: [String] = []  // files looked at, oldest first
+    var wiring: [String]?  // nil: not checked; empty: the files fit together
+    var screenNotes: [String] = []  // from screens added to the task
+    var lookingAt: String?  // what a look in progress is doing
 
     /// The steps, then one last page with the checks and the talk track.
     var pageCount: Int { plan.steps.count + 1 }
@@ -28,4 +35,16 @@ struct TaskState: Equatable {
     }
 
     mutating func back() { current = max(0, current - 1) }
+
+    /// The editor already holds the work of steps 1 to `ahead`: those are marked done and the next one is shown.
+    mutating func jumpAhead() {
+        guard let a = lastCheck?.ahead else { return }
+        let covered = min(max(a, 0), plan.steps.count)
+        done.formUnion(0..<covered)
+        current = covered  // the next step, or the wrap-up page
+        lastCheck = nil
+    }
+
+    /// A check that says the code covers more than the step shown.
+    var offersJump: Bool { (lastCheck?.ahead ?? 0) > current }
 }

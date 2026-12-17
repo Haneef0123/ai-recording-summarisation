@@ -20,6 +20,9 @@ struct TaskView: View {
                 hairline
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        if let notice = session.notice { noticeBanner(notice) }
+                        if let what = task.lookingAt { looking(what) }
+                        if let check = task.lastCheck { checkCard(check, task) }
                         if let card = session.cards.first(where: { $0.id == task.interruption }) { interruption(card) }
                         progress(task)
                         if task.onWrapUp { wrapUp(task) } else { step(task, task.current) }
@@ -178,6 +181,73 @@ struct TaskView: View {
         }
     }
 
+    private func noticeBanner(_ text: String) -> some View {
+        Button { session.notice = nil } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle")
+                Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .font(inter(12, .semibold)).foregroundStyle(Theme.noticeText)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Theme.noticeBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func looking(_ what: String) -> some View {
+        card {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("\(what)\u{2026}").font(inter(13)).foregroundStyle(Theme.textSecondary)
+            }
+        }
+    }
+
+    /// What a look at the editor found: what is right, what differs, what is missing, a fix, and a way to jump ahead.
+    private func checkCard(_ result: CheckResult, _ task: TaskState) -> some View {
+        card(highlighted: true) {
+            HStack {
+                Text("Checked").font(inter(12, .semibold)).foregroundStyle(Theme.textLink)
+                if !result.file.isEmpty {
+                    Text(result.file).font(.system(size: 12 * session.textScale, design: .monospaced)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                }
+                Spacer()
+                Text("step \(result.step + 1)").font(inter(12)).foregroundStyle(Theme.textSecondary)
+            }
+            if result.isClean && result.differs.isEmpty && result.done.isEmpty {
+                Text("Nothing to report.").font(inter(13))
+            }
+            ForEach(Array(result.done.enumerated()), id: \.offset) { _, line in
+                resultRow("\u{2713}", line, Theme.tagOk)
+            }
+            ForEach(Array(result.differs.enumerated()), id: \.offset) { _, line in
+                resultRow("\u{2248}", line, Theme.textSecondary)
+            }
+            ForEach(Array(result.missing.enumerated()), id: \.offset) { _, line in
+                resultRow("!", line, Theme.noticeText)
+            }
+            if !result.fix.isEmpty {
+                label("Fix")
+                codeBlock(result.fix)
+                Button { copy(result.fix) } label: { Label("Copy fix", systemImage: "doc.on.doc") }
+                    .buttonStyle(.plain).font(inter(12)).foregroundStyle(Theme.textSecondary)
+            }
+            if task.offersJump, let a = result.ahead {
+                Button("Steps through \(a) are done: go to \(a < task.plan.steps.count ? "step \(a + 1)" : "the wrap-up")") { session.jumpAhead() }
+                    .buttonStyle(Theme.PrimaryButtonStyle())
+            }
+            Button("Dismiss") { session.dismissCheck() }.buttonStyle(Theme.SecondaryButtonStyle(isLoading: false))
+        }
+    }
+
+    private func resultRow(_ mark: String, _ text: String, _ color: Color) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(mark).font(inter(13, .semibold)).foregroundStyle(color).frame(width: 14)
+            Text(text).font(inter(13)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     /// The interviewer asked something: the answer shows over the task until it is put away.
     private func interruption(_ answer: AnswerCard) -> some View {
         card(highlighted: true) {
@@ -206,8 +276,13 @@ struct TaskView: View {
     private func folded(_ task: TaskState) -> some View {
         VStack(spacing: 0) {
             foldRow("Requirements", count: task.plan.understood.count, open: $showRequirements) {
-                ForEach(Array(task.plan.understood.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(inter(13)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(task.plan.understood.enumerated()), id: \.offset) { i, line in
+                    let met = task.met.contains(i + 1)
+                    Text((met ? "\u{2713} " : "") + line).font(inter(13))
+                        .foregroundStyle(met ? Theme.tagOk : Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(Array(task.screenNotes.enumerated()), id: \.offset) { _, line in
+                    Text("Note: \(line)").font(inter(13)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(Array(task.plan.unclear.enumerated()), id: \.offset) { _, line in
                     Text("Unclear: \(line)").font(inter(13)).foregroundStyle(Theme.noticeText).fixedSize(horizontal: false, vertical: true)
@@ -219,6 +294,23 @@ struct TaskView: View {
                         Text(file.path).font(.system(size: 12 * session.textScale, design: .monospaced))
                         Text([file.kind, file.purpose].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
                             .font(inter(12)).foregroundStyle(Theme.textSecondary)
+                    }
+                }
+                if !task.seenFiles.isEmpty {
+                    Text("Looked at: " + task.seenFiles.joined(separator: ", ")).font(inter(12)).foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if task.seenFiles.count >= 2 {
+                    Button("Check how the files fit") { Task { await session.checkWiring() } }
+                        .buttonStyle(Theme.SecondaryButtonStyle(isLoading: session.checkBusy)).disabled(session.checkBusy)
+                }
+                if let wiring = task.wiring {
+                    if wiring.isEmpty {
+                        Text("\u{2713} The files fit together.").font(inter(13)).foregroundStyle(Theme.tagOk)
+                    } else {
+                        ForEach(Array(wiring.enumerated()), id: \.offset) { _, line in
+                            Text("! \(line)").font(inter(13)).foregroundStyle(Theme.noticeText).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
@@ -248,15 +340,24 @@ struct TaskView: View {
     }
 
     private func footer(_ task: TaskState) -> some View {
-        HStack(spacing: 10) {
-            if task.current > 0 {
-                Button("Back  \u{2303}\u{2325}[") { session.previousStep() }.buttonStyle(Theme.SecondaryButtonStyle(isLoading: false))
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Button("Check my code  \u{2303}\u{2325}W") { Task { await session.checkMyCode() } }
+                    .buttonStyle(Theme.SecondaryButtonStyle(isLoading: session.checkBusy)).disabled(session.checkBusy)
+                Button("Add screen  \u{2303}\u{2325}\u{21E7}W") { Task { await session.addToTask() } }
+                    .buttonStyle(Theme.SecondaryButtonStyle(isLoading: false)).disabled(session.checkBusy)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
-            if task.isLast {
-                Button("Finish") { session.task?.advance(); session.endTask() }.buttonStyle(Theme.PrimaryButtonStyle())
-            } else {
-                Button("Done, next  \u{2303}\u{2325}]") { session.nextStep() }.buttonStyle(Theme.PrimaryButtonStyle())
+            HStack(spacing: 10) {
+                if task.current > 0 {
+                    Button("Back  \u{2303}\u{2325}[") { session.previousStep() }.buttonStyle(Theme.SecondaryButtonStyle(isLoading: false))
+                }
+                Spacer(minLength: 0)
+                if task.isLast {
+                    Button("Finish") { session.task?.advance(); session.endTask() }.buttonStyle(Theme.PrimaryButtonStyle())
+                } else {
+                    Button("Done, next  \u{2303}\u{2325}]") { session.nextStep() }.buttonStyle(Theme.PrimaryButtonStyle())
+                }
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)

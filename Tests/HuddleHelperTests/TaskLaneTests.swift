@@ -34,6 +34,18 @@ final class TaskLaneTests: XCTestCase {
         lane.stop()
     }
 
+    func testStoppingTheLaneWhileAStepIsBeingWrittenDoesNotStartAnotherProcess() async throws {
+        var made = 0
+        let planThenSilence = #"read line; printf '{"type":"result","is_error":false,"result":"plan"}\n'; read line; sleep 5"#
+        let lane = TaskLane(make: { made += 1; return self.chat(planThenSilence) })
+        _ = try await lane.plan(task: "x", images: [])
+        let step = Task { try await lane.solveStep(1, of: 1, title: "A", path: "a.ts", context: "Earlier in this conversation you planned it") }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        lane.stop()  // End task
+        do { _ = try await step.value; XCTFail("a step of an ended task must not be answered") } catch {}
+        XCTAssertEqual(made, 1, "no fresh process is started for a task that has been ended")
+    }
+
     func testAStepWithNoProcessAtAllStartsOneWithTheContext() async throws {
         let lane = TaskLane(make: { self.chat(self.sayWhatItWasGiven) })
         let step = try await lane.solveStep(2, of: 3, title: "B", path: "b.ts", context: "Earlier in this conversation you planned it")
@@ -83,6 +95,66 @@ final class TaskLaneTests: XCTestCase {
         let lane = TaskLane(make: { self.chat(script) })
         let reply = try await lane.plan(task: nil, images: [Data([1]), Data([2])])
         XCTAssertEqual(reply, "images 2")
+        lane.stop()
+    }
+}
+
+@MainActor
+final class TaskLaneCheckTests: XCTestCase {
+    private let counter = #"n=0; while IFS= read -r line; do n=$((n+1)); printf '{"type":"result","is_error":false,"result":"look %s"}\n' $n; done"#
+
+    private func chat(_ script: String) -> ClaudeChat {
+        ClaudeChat(executable: "/bin/sh", arguments: ["-c", script], cwd: NSTemporaryDirectory(),
+                   environment: ProcessInfo.processInfo.environment, timeout: 5)
+    }
+
+    func testALookHasAProcessOfItsOwnAndIsReusedForTheNext() async throws {
+        var mainMade = 0, checkerMade = 0
+        let lane = TaskLane(make: { mainMade += 1; return self.chat(self.counter) }, makeChecker: { checkerMade += 1; return self.chat(self.counter) })
+        let one = try await lane.check("a", images: [Data([1])])
+        let two = try await lane.check("b", images: [Data([2])])
+        XCTAssertEqual([one, two], ["look 1", "look 2"])  // the same process counted both
+        XCTAssertEqual(checkerMade, 1)
+        XCTAssertEqual(mainMade, 0, "the steps' process is not used, so a look is not queued behind them")
+        lane.stop()
+    }
+
+    func testAFailedLookIsAskedOnceMoreOnAFreshProcess() async throws {
+        var made = 0
+        let lane = TaskLane(makeChecker: { made += 1; return self.chat(made == 1 ? "read line; exit 0" : self.counter) })
+        let reply = try await lane.check("a", images: [])
+        XCTAssertEqual(reply, "look 1")
+        XCTAssertEqual(made, 2)
+        lane.stop()
+    }
+
+    func testTheProcessIsReplacedAfterSixLooks() async throws {
+        var made = 0
+        let lane = TaskLane(makeChecker: { made += 1; return self.chat(self.counter) })
+        for _ in 0..<7 { _ = try await lane.check("x", images: []) }
+        XCTAssertEqual(made, 2, "six looks, then a fresh process so its conversation stays small")
+        lane.stop()
+    }
+
+    func testAFreshLookStartsAProcessThatHasSeenNoEarlierLook() async throws {
+        var made = 0
+        let lane = TaskLane(makeChecker: { made += 1; return self.chat(self.counter) })
+        _ = try await lane.check("a", images: [])
+        _ = try await lane.check("b", images: [])
+        let fresh = try await lane.check("c", images: [], fresh: true)
+        XCTAssertEqual(fresh, "look 1", "the counter started over")
+        XCTAssertEqual(made, 2)
+        lane.stop()
+    }
+
+    func testANewTaskStartsWithoutTheLastTasksLooks() async throws {
+        var made = 0
+        let lane = TaskLane(make: { self.chat(self.counter) }, makeChecker: { made += 1; return self.chat(self.counter) })
+        _ = try await lane.check("a", images: [])
+        _ = try await lane.plan(task: "new task", images: [])
+        let again = try await lane.check("b", images: [])
+        XCTAssertEqual(again, "look 1")
+        XCTAssertEqual(made, 2)
         lane.stop()
     }
 }
