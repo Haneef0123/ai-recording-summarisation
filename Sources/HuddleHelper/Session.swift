@@ -35,9 +35,7 @@ final class Session {
     var autoAnswer = true  // answer his questions without a button press
     var muted = false  // drops what the mic hears (Me); the call audio (Them) carries on
     var cards: [AnswerCard] = []  // the last 10 answers, oldest first; relaxed for tests
-    var viewingID: UUID? {  // nil follows the newest answer; set when you pin or pick an older one
-        didSet { wake() }  // pinning or picking an answer is activity, and a pinned answer keeps the bar open
-    }
+    var viewingID: UUID?  // nil follows the newest answer; set when you pin or pick an older one
     var notice: String?  // a warning for the banner, for example a slow answer
     var pendingQuestion = ""  // lines of a question still being heard, before the answer starts
     private(set) var chatReady = false
@@ -58,39 +56,6 @@ final class Session {
     }
     var textScale = (UserDefaults.standard.object(forKey: "textScale") as? Double) ?? 1.0 {
         didSet { UserDefaults.standard.set(textScale, forKey: "textScale") }
-    }
-
-    // MARK: Auto-collapse
-    /// While listening, the bar shrinks to a thin strip once nothing has happened for `collapseAfter` seconds.
-    var autoCollapse = (UserDefaults.standard.object(forKey: "autoCollapse") as? Bool) ?? true {
-        didSet { UserDefaults.standard.set(autoCollapse, forKey: "autoCollapse"); wake() }
-    }
-    var collapseAfter = (UserDefaults.standard.object(forKey: "collapseAfter") as? Double) ?? 20 {
-        didSet { UserDefaults.standard.set(collapseAfter, forKey: "collapseAfter"); wake() }
-    }
-    private(set) var collapsed = false
-    /// Set by the panel while the pointer is over it, a popover is open or the Ask field has focus.
-    var holdOpen = false {
-        didSet { if oldValue && !holdOpen { restartCollapseTimer() } }
-    }
-    @ObservationIgnored private var collapseTask: Task<Void, Never>?
-
-    /// Expands the bar and restarts the idle timer. `extra` keeps it open longer, for example while an answer is read out.
-    func wake(extra: Double = 0) {
-        collapsed = false
-        restartCollapseTimer(extra: extra)
-    }
-
-    func collapse() { if running, task == nil { collapsed = true } }
-
-    private func restartCollapseTimer(extra: Double = 0) {
-        collapseTask?.cancel()
-        guard running, autoCollapse, !collapsed else { return }
-        collapseTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: UInt64((collapseAfter + extra) * 1_000_000_000))
-            guard !Task.isCancelled, !holdOpen, viewingID == nil, pendingQuestion.isEmpty, !explaining, task == nil else { return }
-            collapsed = true
-        }
     }
 
     /// The card on screen: the one you picked or pinned, else the newest.
@@ -157,7 +122,6 @@ final class Session {
         (cards, viewingID, notice, pendingQuestion) = ([], nil, nil, "")
         lastQA = nil
         sent = []
-        wake()
         Task { await ensureChat()?.warmUp() }  // pays the cold start before the first question
         do { try await whisper.start() } catch {
             fputs("whisper-server failed: \(error)\n", stderr)
@@ -182,8 +146,6 @@ final class Session {
         chat?.stop()
         chat = nil
         chatReady = false
-        collapseTask?.cancel()
-        collapsed = false  // the notes link and Start button need the full bar
         capture?.stop()  // flushes the last partial chunks into inflight
         capture = nil
         await Task.yield()
@@ -257,7 +219,7 @@ final class Session {
         do {
             let png = try await grabWindow()
             if add {
-                if addToTray(png) { wake() } else { notice = "The tray is full (\(Session.trayLimit) screens). Press the camera button to answer them." }
+                if !addToTray(png) { notice = "The tray is full (\(Session.trayLimit) screens). Press the camera button to answer them." }
             } else {
                 let shots = tray + [png]
                 clearTray()
@@ -316,7 +278,6 @@ final class Session {
             explanations.append(Explanation(time: Date(), question: "Plan: \(label)", answer: TaskPlan.forNotes(raw)))
             guard !plan.steps.isEmpty else { taskBusy = false; return }  // nothing to walk through: the plan card is all there is
             task = TaskState(plan: plan, label: label, sourceCard: card.id)
-            wake()
             stepRunner = Task { await writeSteps() }
         } catch {
             finishTaskCard(planID, text: "Claude failed: \(error.localizedDescription)")
@@ -434,7 +395,6 @@ final class Session {
             task?.lastCheck = result
             task?.checks.append(result)
             task?.met.formUnion(result.met)
-            wake()
         }
     }
 
@@ -456,7 +416,6 @@ final class Session {
         task?.added.append(contentsOf: fresh)
         task?.screenNotes.append(contentsOf: added.notes)
         notice = fresh.isEmpty ? "Nothing new \(source)." : "Requirements updated: \(fresh.count) added."
-        wake()
     }
 
     /// Text copied from the call's chat while a task is open: a change to the task is added to the requirements,
@@ -495,7 +454,6 @@ final class Session {
         let known = Set((task?.plan.understood ?? []).map { $0.lowercased() })
         guard !known.contains(said.lowercased()) else { return }
         task?.suggested = said
-        wake()
         suggestExpiry?.cancel()
         suggestExpiry = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(suggestionSeconds * 1_000_000_000))
@@ -551,7 +509,6 @@ final class Session {
             }
             task?.reworking = false
             explanations.append(Explanation(time: Date(), question: "Rework: \(state.added.joined(separator: "; "))", answer: TaskPlan.forNotes(text)))
-            wake()
             stepRunner = Task { await writeSteps(from: from) }
         } catch {
             guard task != nil else { return }
@@ -606,7 +563,6 @@ final class Session {
         card.isPlan = true
         cards.append(card)
         if cards.count > 10 { cards.removeFirst(cards.count - 10) }
-        wake()
         return card.id
     }
 
@@ -615,7 +571,6 @@ final class Session {
         cards[i].text = text
         cards[i].loading = false
         cards[i].seconds = Date().timeIntervalSince(cards[i].time)
-        wake(extra: Double(cards[i].parts.speakSeconds))
     }
 
     /// `heard` is a question the lead asked (auto answer) or one copied from the chat; `images` are screenshots to
@@ -639,7 +594,6 @@ final class Session {
         if task != nil { task?.interruption = card.id }  // a live answer while a task is open shows over it
         retain(card.id, question: q, images: images)
         if cards.count > 10 { cards.removeFirst(cards.count - 10) }
-        wake()
         await askClaude(q, images: images)
         var readTime = 0.0
         if let i = cards.firstIndex(where: { $0.id == card.id }) {
@@ -648,7 +602,6 @@ final class Session {
             cards[i].seconds = Date().timeIntervalSince(began)
             readTime = Double(cards[i].parts.speakSeconds)
         }
-        wake(extra: readTime)  // the bar stays open while you read the script out
     }
 
     /// The Claude process, started on first use and renewed after 25 questions so its
@@ -731,7 +684,6 @@ final class Session {
         }
         asked.append(line.text)
         pendingQuestion = asked.joined(separator: " ")
-        wake()  // a collapsed bar opens as soon as he starts asking
         // a line with no full stop was cut mid-sentence, so its rest is still being transcribed
         let cut = !(line.text.trimmingCharacters(in: .whitespaces).last.map { ".?!".contains($0) } ?? true)
         let asksOutright = line.text.trimmingCharacters(in: .whitespaces).hasSuffix("?")

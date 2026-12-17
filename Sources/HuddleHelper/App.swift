@@ -59,9 +59,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var panel: NSPanel!
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggleItem = NSMenuItem(title: "", action: #selector(toggle), keyEquivalent: "s")
-    private var panelCollapsed = false
-    private var expandedHeight: CGFloat = 340  // what the bar returns to; follows any resize you made
-    private static let stripHeight: CGFloat = 44
     private var panelDocked = false
     private var barFrame: NSRect?  // where the bar was before a task moved it to the right-hand column
 
@@ -164,25 +161,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         withObservationTracking { refresh() } onChange: { Task { @MainActor in self.track() } }
     }
 
-    /// Shrinks the panel to a strip or restores it, keeping its top edge and width where they are.
-    private func applyCollapse() {
-        guard session.collapsed != panelCollapsed else { return }
-        panelCollapsed = session.collapsed
-        var frame = panel.frame
-        let height: CGFloat
-        if panelCollapsed {
-            expandedHeight = frame.height
-            height = Self.stripHeight
-            panel.minSize.height = Self.stripHeight
-        } else {
-            height = expandedHeight
-            panel.minSize.height = 240
-        }
-        frame.origin.y += frame.height - height
-        frame.size.height = height
-        panel.setFrame(frame, display: true, animate: true)
-    }
-
     /// A task moves the panel to a column on the right edge, and the bar comes back where it was when the task ends.
     private func applyDock() {
         let docked = session.task != nil
@@ -201,7 +179,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refresh() {
-        applyCollapse()
         applyDock()
         panel.sharingType = session.hideFromShare ? .none : .readOnly
         for window in NSApp.windows { ShareHiding.apply(window, hide: session.hideFromShare, panel: panel) }

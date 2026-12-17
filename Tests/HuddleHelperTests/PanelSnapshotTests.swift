@@ -95,13 +95,6 @@ final class PanelSnapshotTests: XCTestCase {
             try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png")
             try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png")
         }
-        // the thin strip it shrinks to when idle: listening with earlier answers, and with the share alarm
-        let strip = try session(); strip.cards = earlier + [now]; strip.collapse()
-        let stripAlarm = try session(hide: false); stripAlarm.collapse()
-        for (name, session) in [("strip", strip), ("strip-alarm", stripAlarm)] {
-            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 44)
-            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 44)
-        }
         // the second sentence of the script is the current one
         answered.setLine(1)
         try render(answered, appearance: .darkAqua, to: "\(dir)/answered-line2-dark.png")
