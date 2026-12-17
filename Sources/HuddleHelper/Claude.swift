@@ -248,23 +248,23 @@ enum Claude {
 
     /// The arguments of the long-running process. With repo notes it may read them (Read, Grep, Glob, from the
     /// notes folder only); without, it has no tools.
-    static func chatArguments(knowledge: String?) -> [String] {
+    static func chatArguments(knowledge: String?, stories: String? = nil) -> [String] {
         ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
          "--model", "sonnet", "--tools", knowledge == nil ? "" : "Read,Grep,Glob", "--setting-sources", "",
          "--strict-mcp-config", "--no-session-persistence",
-         "--system-prompt", "\(interviewRole)\n\n\(knowledge.map { $0 + "\n\n" } ?? "")\(fast)"]
+         "--system-prompt", "\(interviewRole)\n\n\(knowledge.map { $0 + "\n\n" } ?? "")\(stories.map { $0 + "\n\n" } ?? "")\(fast)"]
     }
 
     /// One process for the whole call; the answer format is part of its system prompt.
-    @MainActor static func interviewChat(knowledge: String?) -> ClaudeChat {
-        ClaudeChat(executable: binary, arguments: chatArguments(knowledge: knowledge),
+    @MainActor static func interviewChat(knowledge: String?, stories: String? = nil) -> ClaudeChat {
+        ClaudeChat(executable: binary, arguments: chatArguments(knowledge: knowledge, stories: stories),
                    cwd: knowledge == nil ? NSTemporaryDirectory() : RepoKnowledge.folder.path,
                    environment: quietEnvironment)
     }
 
     /// A one-shot call with no tools (the slow fallback, and the summary).
-    static func interview(_ prompt: String, model: String, knowledge: String? = nil) async throws -> String {
-        try await run(prompt, model: model, system: interviewRole + (knowledge.map { "\n\n" + $0 } ?? ""))
+    static func interview(_ prompt: String, model: String, knowledge: String? = nil, stories: String? = nil) async throws -> String {
+        try await run(prompt, model: model, system: interviewRole + (knowledge.map { "\n\n" + $0 } ?? "") + (stories.map { "\n\n" + $0 } ?? ""))
     }
 
     /// Prompt goes in over stdin; a non-zero exit throws with stderr as the message.

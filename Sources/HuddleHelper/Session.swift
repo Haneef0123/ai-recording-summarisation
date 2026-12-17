@@ -100,6 +100,17 @@ final class Session {
         }
     }
     private var knowledge: String? { useRepoKnowledge ? RepoKnowledge.prompt() : nil }
+    // answers about your own past come from the stories you marked confirmed in huddle-notes/stories/stories.md
+    var useMyStories = (UserDefaults.standard.object(forKey: "useMyStories") as? Bool) ?? true {
+        didSet {
+            UserDefaults.standard.set(useMyStories, forKey: "useMyStories")
+            chat?.stop()  // the stories are part of the process's instructions, so the next question starts a new one
+            chat = nil
+            chatReady = false
+            if running { Task { await ensureChat()?.warmUp() } }
+        }
+    }
+    private var stories: String? { useMyStories ? MyStories.prompt() : nil }
     @ObservationIgnored private var lastQA: (time: Date, q: String, a: String)?
     @ObservationIgnored private var chat: ClaudeChat?  // one Claude process for the whole call
     @ObservationIgnored private var sent: Set<UUID> = []  // lines the chat has already been given
@@ -609,7 +620,7 @@ final class Session {
     private func ensureChat() -> ClaudeChat? {
         if let chat, chat.alive, chat.turns < 25 { return chat }
         chat?.stop()
-        let next = Claude.interviewChat(knowledge: knowledge)
+        let next = Claude.interviewChat(knowledge: knowledge, stories: stories)
         do { try next.start() } catch { chat = nil; chatReady = false; return nil }
         chat = next
         chatReady = true
@@ -658,7 +669,7 @@ final class Session {
             // shortcut: "follow-up" is only "soon after the last answer", not same-topic
             let prev = lastQA.flatMap { Date().timeIntervalSince($0.time) < 120 ? $0 : nil }
             let earlier = prev.map { "\nEarlier you answered \"\($0.q)\" with:\n\($0.a)\n" } ?? ""
-            do { answer = try await Claude.interview("\(Claude.fast)\(earlier)\(ask)\(call)", model: "sonnet", knowledge: knowledge) }
+            do { answer = try await Claude.interview("\(Claude.fast)\(earlier)\(ask)\(call)", model: "sonnet", knowledge: knowledge, stories: stories) }
             catch { answer = "Claude failed: \(error.localizedDescription)" }
         }
         explanations.append(Explanation(time: Date(), question: q, answer: AnswerParts.split(answer).body))

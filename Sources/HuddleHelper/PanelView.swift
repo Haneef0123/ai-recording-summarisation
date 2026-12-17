@@ -471,6 +471,12 @@ struct PanelView: View {
                 Text(repos.isEmpty ? "No notes found in huddle-notes/repo-knowledge" : repos.joined(separator: ", "))
                     .font(Theme.bodyXSRegular).foregroundStyle(Theme.textSecondary)
             }
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Use my stories", isOn: $session.useMyStories)
+                let n = MyStories.confirmed().count
+                Text(n == 0 ? "No confirmed stories in huddle-notes/stories" : "\(n) confirmed \(n == 1 ? "story" : "stories")")
+                    .font(Theme.bodyXSRegular).foregroundStyle(Theme.textSecondary)
+            }
             Toggle("Auto-answer", isOn: $session.autoAnswer)
             Toggle("Hide from share", isOn: $session.hideFromShare)
             Picker("Look", selection: $session.look) {
