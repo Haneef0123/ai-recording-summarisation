@@ -67,6 +67,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var expandedFrame: NSRect?  // the panel's frame before it was collapsed to its rail
     private var barFrame: NSRect?  // where the bar was before a task moved it to the right-hand column
 
+    /// The smallest the bar and the task column may be; kept here because the window's own minSize did not hold for key resizing.
+    static let barMinSize = NSSize(width: 720, height: 300)
+    static let dockMinSize = NSSize(width: 424, height: 400)
+
     /// The right-hand column for a task: full height of the usable screen, on its right edge.
     static func dockFrame(in area: NSRect, width: CGFloat = 454) -> NSRect {  // 410 for the task plus the 44 rail
         NSRect(x: area.maxX - width - 12, y: area.minY + 12, width: width, height: max(400, area.height - 24))
@@ -80,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.title = "Huddle Helper"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true  // the bar's own background shows through to the panel
-        panel.minSize = NSSize(width: 720, height: 300)
+        panel.minSize = Self.barMinSize
         panel.isOpaque = false  // the panel's background can be see-through; its text stays solid
         panel.backgroundColor = .clear
         panel.isReleasedWhenClosed = false  // closing only hides it
@@ -120,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case 9: self.session.previousStep()
             case 10: self.session.toggleCollapse()
             case 11: self.session.toggleMove()
-            case 12...19: self.press(id)
+            case 12...19, 21...28: self.press(id)
             case 20: self.session.setMoving(false)
             default: await self.session.explain()
             }
@@ -184,12 +188,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panelDocked = docked
         if docked {
             barFrame = panel.frame
-            panel.minSize = NSSize(width: 424, height: 400)
+            panel.minSize = Self.dockMinSize
             if let area = (panel.screen ?? NSScreen.main)?.visibleFrame {
                 panel.setFrame(Self.dockFrame(in: area), display: true, animate: true)
             }
         } else {
-            panel.minSize = NSSize(width: 720, height: 300)
+            panel.minSize = Self.barMinSize
             if let frame = barFrame { panel.setFrame(frame, display: true, animate: true) }
         }
     }
@@ -204,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let f = panel.frame
             panel.setFrame(NSRect(x: f.minX, y: f.maxY - 300, width: 44, height: 300), display: true, animate: true)
         } else {
-            panel.minSize = panelDocked ? NSSize(width: 424, height: 400) : NSSize(width: 720, height: 300)
+            panel.minSize = panelDocked ? Self.dockMinSize : Self.barMinSize
             if let size = expandedFrame?.size {  // keep the strip's left edge and top, as collapsing did
                 let f = panel.frame
                 panel.setFrame(NSRect(x: f.minX, y: f.maxY - size.height, width: size.width, height: size.height), display: true, animate: true)
@@ -264,16 +268,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         session.keepMoving()
     }
 
+    /// The panel resized by `dw`, `dh` (taller and wider are positive), keeping its left edge and top, within `min` and `max`.
+    static func resized(_ frame: NSRect, dw: CGFloat, dh: CGFloat, min minSize: NSSize, max maxSize: NSSize) -> NSRect {
+        let w = Swift.min(Swift.max(frame.width + dw, minSize.width), maxSize.width)
+        let h = Swift.min(Swift.max(frame.height + dh, minSize.height), maxSize.height)
+        return NSRect(x: frame.minX, y: frame.maxY - h, width: w, height: h)
+    }
+
+    /// Option with the arrows: ids 21 to 24 are narrower, wider, shorter, taller (down grows it, as the top stays put); 25 to 28 the same with Shift (a bigger step).
+    private func resize(_ id: UInt32) {
+        guard session.moving, !session.collapsed, let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let step: CGFloat = id >= 25 ? 100 : 20
+        let (dw, dh): (CGFloat, CGFloat) = switch (id - 21) % 4 {
+        case 0: (-step, 0)
+        case 1: (step, 0)
+        case 2: (0, -step)
+        default: (0, step)
+        }
+        let all = NSScreen.screens.map(\.visibleFrame).reduce(NSRect.null) { $0.union($1) }
+        let grown = Self.resized(panel.frame, dw: dw, dh: dh, min: session.task == nil ? Self.barMinSize : Self.dockMinSize, max: area.size)
+        panel.setFrame(Self.nudged(grown, dx: 0, dy: 0, in: all), display: true)  // growing must not push the rail off the screen
+        session.keepMoving()
+    }
+
     /// One step now; a key still held after a third of a second keeps stepping until it is released (or 4 seconds, if a release is lost).
     private func press(_ id: UInt32) {
-        nudge(id)
+        let shifted = (16...19).contains(id) || id >= 25
+        if id >= 21 { resize(id) } else { nudge(id) }
         repeatTask?.cancel()
         repeatTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 350_000_000)
-            let interval: UInt64 = id >= 16 ? 120_000_000 : 30_000_000
+            let interval: UInt64 = shifted ? 120_000_000 : 30_000_000
             let end = Date().addingTimeInterval(4)
             while !Task.isCancelled, session.moving, Date() < end {
-                nudge(id)
+                if id >= 21 { resize(id) } else { nudge(id) }
                 try? await Task.sleep(nanoseconds: interval)
             }
         }
@@ -285,6 +313,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for (i, key) in [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow].enumerated() {
                 if let r = register(key, id: UInt32(12 + i), modifiers: 0) { moveKeys.append(r) }
                 if let r = register(key, id: UInt32(16 + i), modifiers: shiftKey) { moveKeys.append(r) }
+                if let r = register(key, id: UInt32(21 + i), modifiers: optionKey) { moveKeys.append(r) }
+                if let r = register(key, id: UInt32(25 + i), modifiers: optionKey | shiftKey) { moveKeys.append(r) }
             }
             if let r = register(kVK_Escape, id: 20, modifiers: 0) { moveKeys.append(r) }
         } else if !session.moving, !moveKeys.isEmpty {

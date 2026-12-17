@@ -38,4 +38,14 @@ final class MoveTests: XCTestCase {
         s.setMoving(false)
         XCTAssertFalse(s.moving)
     }
+
+    func testResizeKeepsTheLeftEdgeAndTopAndStaysWithinTheLimits() {
+        let min = NSSize(width: 720, height: 300), max = NSSize(width: 1440, height: 876)
+        let wider = AppDelegate.resized(panel, dw: 20, dh: 20, min: min, max: max)
+        XCTAssertEqual(wider.origin.x, 400)
+        XCTAssertEqual(wider.maxY, panel.maxY, "the top stays")
+        XCTAssertEqual(wider.size, NSSize(width: 1020, height: 360))
+        XCTAssertEqual(AppDelegate.resized(panel, dw: -2000, dh: -2000, min: min, max: max).size, min)
+        XCTAssertEqual(AppDelegate.resized(panel, dw: 5000, dh: 5000, min: min, max: max).size, max)
+    }
 }

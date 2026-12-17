@@ -79,7 +79,7 @@ Closing the panel only hides it; listening continues and both shortcuts keep wor
 | ⌃⌥W and ⌃⌥⇧W | During a task: Check my code, and Add screen |
 | ⌘M | Mute or unmute your microphone. It replaces Minimize in every app while Huddle Helper runs |
 | ⌥Space | Collapse the panel to its left rail, or open it again |
-| ⌥M | Move mode: the arrow keys move the panel 20 points (Shift: 100), and holding one keeps moving it. Esc or ⌥M ends it, and it ends by itself after 5 idle seconds. The arrows are taken from other apps only meanwhile |
+| ⌥M | Move mode: the arrow keys move the panel 20 points (Shift: 100), and holding one keeps moving it. Option with the arrows resizes instead: \u2190 narrower, \u2192 wider, \u2191 shorter, \u2193 taller, keeping the left edge and top in place. Esc or ⌥M ends it, and it ends by itself after 5 idle seconds. The arrows are taken from other apps only meanwhile |
 
 ## Answers and controls
 
