@@ -15,7 +15,16 @@ enum Claude {
         """
 
     static let fast = """
-        Reply in exactly two parts, with no preamble. First "**Key points**": 3 to 5 bullets of at most 8 \
+        The first line of every reply, before anything else, states what kind of task this is, in this exact \
+        form: `kind: build; size: large; confidence: high` or `kind: explain; size: small; confidence: high`. \
+        kind is one of: build (write a new component, app or feature), explain (explain given code or predict \
+        its output), fix (find or fix a bug in given code), improve (review or improve given code), algo (a \
+        data-structure or algorithm problem), concept (a general knowledge question). size is small (one \
+        function, under about 30 lines), medium (30 to 100 lines, or 2 to 3 files, or 3 or more requirements) \
+        or large (a full machine-coding task of about 45 minutes or more, or several files). confidence is low \
+        only when the text is unclear or incomplete. If kind is build and size is large, do not write the \
+        solution: give Key points (the approach, 4 bullets) and a two-sentence Say it with no code, because a \
+        build plan comes next. After that line, reply in exactly two parts, with no preamble. First "**Key points**": 3 to 5 bullets of at most 8 \
         words each. Then "**Say it**": a 20 to 40 second answer in the first person, as 3 to 5 short spoken \
         sentences that start with a direct one-sentence answer, with no code and no lists. Exception: only if \
         the interviewer asks you to write, implement, fix or solve something in code (for example "write a \
@@ -23,6 +32,15 @@ enum Claude {
         complete, working solution (no placeholders or TODOs, comments only where they help), and keep \
         "**Say it**" to 3 to 5 short spoken sentences that walk through the approach and its main trade-off, \
         with no code in it. For every other question, never include code.
+        """
+
+    /// What "Plan the build" asks for, in the usual Key points and Say it shape.
+    static let plan = """
+        Plan the build for this task. Reply in the usual two parts. Under "**Key points**", give the build order \
+        as 5 to 7 steps, each as "file or place: what to do" in at most 12 words, so they can be worked \
+        through in order; if a requirement is unclear, make the last point "Unclear: ..." and say what. Under \
+        "**Say it**", restate the task in one sentence and ask the two or three clarifying questions that \
+        matter, as first-person spoken sentences. No code.
         """
 
     static let interviewSummary = """

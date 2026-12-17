@@ -29,6 +29,8 @@ enum Theme {
     static let highlight = c(0xf3eafb, 0x2e2e2e)
     static let alarmBackground = c(0xfdecea, 0x4a1410)
     static let alarmText = c(0xa32d2d, 0xffb4ab)
+    static let suggestionBackground = c(0xeef0ff, 0x12142a)
+    static let suggestionBorder = c(0xc9cef5, 0x3a4180)
     static let noticeBackground = c(0xfff4d6, 0x4a3b0a)
     static let noticeText = c(0x7a5200, 0xffd98a)
     static let onBrand = c(0xffffff, 0xffffff)

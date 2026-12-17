@@ -35,6 +35,7 @@ struct PanelView: View {
                     banners
                     questionLine
                     readingArea
+                    if let card = session.shown, session.offersPlan(card) { planStrip(card) }
                     bottomBar
                 }
             }
@@ -233,6 +234,24 @@ struct PanelView: View {
         .lineLimit(2).multilineTextAlignment(.center)
         .padding(.horizontal, 16).padding(.top, 8)
         .frame(maxWidth: .infinity)
+    }
+
+    /// Offered under a big build task: the build order and the questions to ask, without leaving the card.
+    private func planStrip(_ card: AnswerCard) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "list.bullet.clipboard").font(.system(size: 16)).foregroundStyle(Theme.textSecondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("This looks like a build task").font(inter(13, .semibold))
+                Text("Get the build order and the questions to ask.").font(inter(12)).foregroundStyle(Theme.textSecondary)
+            }
+            Spacer(minLength: 0)
+            Button("Not now") { session.dismissPlan(card.id) }.buttonStyle(Theme.SecondaryButtonStyle(isLoading: false))
+            Button("Plan the build  \u{2303}\u{2325}K") { Task { await session.planBuild() } }
+                .buttonStyle(Theme.PrimaryButtonStyle())
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(Theme.suggestionBackground)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.suggestionBorder).frame(height: 1) }
     }
 
     private var readingArea: some View {
@@ -489,7 +508,7 @@ struct PanelView: View {
                 Text("See-through \u{00B7} \(Int((1 - session.opacity) * 100))%").font(Theme.bodyXSRegular)
                 Slider(value: $session.opacity, in: 0.4...1)
             }
-            Text("Keys when this panel is focused: \u{2193} \u{2191} move along the script, \u{2190} \u{2192} browse answers, 1\u{2013}9 pick, N newest, P pin, C copy the script, K copy the code, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2303}\u{2325}V answer the copied question, \u{2303}\u{2325}W answer the front window (add \u{21E7} to collect screens first), \u{2325}Space mute mic.")
+            Text("Keys when this panel is focused: \u{2193} \u{2191} move along the script, \u{2190} \u{2192} browse answers, 1\u{2013}9 pick, N newest, P pin, C copy the script, K copy the code, H hide. Anywhere: \u{2303}\u{2325}S start or stop, \u{2303}\u{2325}E explain, \u{2303}\u{2325}V answer the copied question, \u{2303}\u{2325}W answer the front window (add \u{21E7} to collect screens first), \u{2303}\u{2325}K plan a build the card offers, \u{2325}Space mute mic.")
                 .font(Theme.bodyXSRegular).foregroundStyle(Theme.textSecondary)
         }
         .font(Theme.bodySRegular)
