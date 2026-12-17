@@ -136,6 +136,61 @@ enum Claude {
             """
     }
 
+    /// Text copied from the call's chat during a task: a change to the task, or only a question.
+    static func taskRequirementTextRequest(plan: TaskPlan, text: String) -> String {
+        let requirements = plan.understood.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        return """
+            This was copied from the interviewer's chat during the task:
+            \(text)
+            The requirements so far:
+            \(requirements)
+            Reply with exactly these sections, with these exact headings, and nothing else:
+            ## Kind
+            the single word requirement if it adds or changes what must be built, or question if it only asks me something
+            ## New requirements
+            bullets: requirements or constraints in it that are not in the list yet, or none
+            ## Notes
+            one bullet about anything else important in it, or none
+            """
+    }
+
+    /// One sentence the interviewer said aloud during the task: does it change what must be built?
+    static func taskSpokenRequest(plan: TaskPlan, line: String) -> String {
+        let requirements = plan.understood.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: " ")
+        return """
+            During a live coding interview, the interviewer said this out loud: "\(line)"
+            The task requirements so far: \(requirements)
+            Does it add or change something I must build or deliver? Questions to me, hints, praise, and small talk do not count. \
+            Reply with exactly these sections and nothing else:
+            ## Kind
+            the single word requirement or other
+            ## New requirement
+            one short sentence saying what to build, or none
+            """
+    }
+
+    /// A requirement was added after some steps were typed: what to change in them and the steps still to do.
+    static func taskReworkRequest(requirements: [String], plan: TaskPlan, from: Int, seen: CheckResult?) -> String {
+        let added = requirements.map { "- \($0)" }.joined(separator: "\n")
+        let editor = seen.map { c -> String in
+            let lines = (c.done + c.differs + c.missing).prefix(5).joined(separator: "; ")
+            return lines.isEmpty ? "" : "My editor was last seen\(c.file.isEmpty ? "" : " (\(c.file))") like this: \(lines).\n"
+        } ?? ""
+        let progress = from == 0 ? "I have not finished any step yet." : "I have finished steps 1 to \(from) as written above, and I am on step \(from + 1)."
+        return """
+            The interviewer added \(requirements.count == 1 ? "a requirement" : "requirements"):
+            \(added)
+            \(progress) \(editor)Rework only what is still to do. Reply with exactly these sections, with these exact headings, and nothing else:
+            ## Changes to finished steps
+            bullets, or the word none: what in steps 1 to \(from) must change, each with the one-line change
+            ## Steps
+            the steps from step \(from + 1) on, in build order, one per line: N. title | path | where, in at most 8 words. Keep the numbering from \(from + 1); the whole plan stays at most 8 steps.
+            ## Say
+            one first-person sentence I can say about the change
+            No code.
+            """
+    }
+
     /// Several files seen one at a time, checked against each other.
     static func taskWiringRequest(plan: TaskPlan, files: [String]) -> String {
         """

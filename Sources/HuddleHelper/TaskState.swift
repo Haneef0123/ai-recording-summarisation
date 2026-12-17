@@ -17,6 +17,11 @@ struct TaskState: Equatable {
     var wiring: [String]?  // nil: not checked; empty: the files fit together
     var screenNotes: [String] = []  // from screens added to the task
     var lookingAt: String?  // what a look in progress is doing
+    var added: [String] = []  // requirements added since the steps were last reworked
+    var reworking = false
+    var suggested: String?  // a requirement the interviewer seems to have said aloud, offered to the candidate
+    var edits: [String]?  // changes to steps already typed, shown over the task
+    var reworkSay = ""
 
     /// The steps, then one last page with the checks and the talk track.
     var pageCount: Int { plan.steps.count + 1 }

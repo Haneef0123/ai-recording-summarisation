@@ -150,6 +150,19 @@ final class PanelSnapshotTests: XCTestCase {
         checked.notice = "Requirements updated: 1 added."
         let looking = task(current: 1, code: 3)
         looking.task?.lookingAt = "Checking your code"
+        let offer = task(current: 1, code: 3)
+        offer.task?.added = ["Support half stars: clicking the left half of a star gives x.5."]
+        let reworked = task(current: 1, code: 3)
+        reworked.task?.edits = ["Step 1: let the value be a number with halves.", "Step 2: change the radio buttons to a slider."]
+        reworked.task?.reworkSay = "Half stars do not fit radio buttons, so I will make the widget one slider."
+        let suggested = task(current: 1, code: 3)
+        suggested.task?.suggested = "Close the list when Escape is pressed."
+        let reworking = task(current: 1, code: 3)
+        reworking.task?.reworking = true
+        for (name, session) in [("task-rework-offer", offer), ("task-rework-edits", reworked), ("task-reworking", reworking), ("task-suggested", suggested)] {
+            try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 860, width: 410)
+            try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 860, width: 410)
+        }
         for (name, session) in [("task-checked", checked), ("task-looking", looking)] {
             try render(session, appearance: .aqua, to: "\(dir)/\(name)-light.png", height: 980, width: 410)
             try render(session, appearance: .darkAqua, to: "\(dir)/\(name)-dark.png", height: 980, width: 410)
