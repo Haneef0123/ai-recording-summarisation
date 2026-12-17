@@ -6,6 +6,10 @@ final class AudioCapture {
     private let onChunk: (Speaker, Chunk) -> Void
     private var them = Chunker()
     private var me = Chunker()
+    private let speakingLock = NSLock()
+    private var themTalking = false
+    /// True while the interviewer is in the middle of speech; read from the main thread, written on the audio thread.
+    var themSpeaking: Bool { speakingLock.lock(); defer { speakingLock.unlock() }; return themTalking }
 
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
@@ -88,6 +92,7 @@ final class AudioCapture {
 
     private func deliver(_ speaker: Speaker, _ samples: [Float]) {
         let chunks = speaker == .them ? them.add(samples) : me.add(samples)
+        if speaker == .them { speakingLock.lock(); themTalking = them.speaking; speakingLock.unlock() }
         for c in chunks { onChunk(speaker, c) }
     }
 

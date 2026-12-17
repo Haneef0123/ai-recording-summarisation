@@ -53,6 +53,9 @@ struct Chunker {
 
     mutating func flush() -> Chunk? { cut() }
 
+    /// True while a stretch of speech is being collected, so the next chunk is still to come.
+    var speaking: Bool { !buffer.isEmpty }
+
     private mutating func cut() -> Chunk? {
         defer { buffer = []; voiced = 0; quietRun = 0 }
         // a lone click is not speech; whisper would make something up from it

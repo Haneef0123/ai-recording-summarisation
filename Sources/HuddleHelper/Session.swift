@@ -107,6 +107,8 @@ final class Session {
     @ObservationIgnored private var askTask: Task<Void, Never>?
     @ObservationIgnored private var askedSince = Date()
     @ObservationIgnored private var lastAuto = Date.distantPast
+    @ObservationIgnored private var transcribingThem = 0  // his chunks sent to whisper and not back yet
+    @ObservationIgnored private var queuedHeard: String?  // a question that came while an answer was being made
     @ObservationIgnored private var startedAt = Date()
     @ObservationIgnored var onLine: ((Line) -> Void)?
     @ObservationIgnored private let whisper = Whisper()
@@ -576,13 +578,19 @@ final class Session {
     /// `heard` is a question the lead asked (auto answer) or one copied from the chat; `images` are screenshots to
     /// answer; with neither, it is the button, shortcut or typed question.
     func explain(heard: String? = nil, images: [Data] = []) async {
-        guard !explaining else { return }  // shortcut: an auto answer is dropped while another one runs
+        if explaining {  // an auto answer made meanwhile waits its turn (the newest one), a typed or shortcut one is dropped
+            if let heard { queuedHeard = heard }
+            return
+        }
         let q = images.isEmpty ? (heard ?? question.trimmingCharacters(in: .whitespaces))
             : images.count == 1 ? "From screenshot" : "From \(images.count) screenshots"
         guard heard != nil || !images.isEmpty || !q.isEmpty || !lines.isEmpty else { answer = "Nothing transcribed yet."; return }
         if heard == nil && images.isEmpty { question = "" }
         explaining = true
-        defer { explaining = false }
+        defer {
+            explaining = false
+            if let next = queuedHeard { queuedHeard = nil; Task { await explain(heard: next) } }
+        }
         answer = ""  // the card shows a spinner until the new answer arrives, not the previous answer
         notice = nil
         answerTitle = heard == nil ? "Explanation" : "He asked: \u{201C}\(q)\u{201D}"
@@ -665,6 +673,11 @@ final class Session {
         lastQA = (Date(), q.isEmpty ? "the previous question" : q, answer)
     }
 
+    /// He is still talking, or part of what he said is still being transcribed: the question is not over. Capped at 6 s.
+    static func shouldWaitForRest(speaking: Bool, transcribing: Int, waited: Double) -> Bool {
+        (speaking || transcribing > 0) && waited < 6
+    }
+
     /// Collects question lines from Them, then answers once he has been quiet for a moment (0.6 s after a
     /// "?", 2.5 s after a line cut mid-sentence, 1.5 s otherwise).
     private func watchForQuestion(_ line: Line) {
@@ -690,6 +703,12 @@ final class Session {
         let wait: Double = cut ? 2.5 : asksOutright ? 0.6 : 1.5
         askTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            // the rest of a long question takes longer than that to be heard and transcribed, so wait for it
+            var waited = 0.0
+            while !Task.isCancelled, Session.shouldWaitForRest(speaking: capture?.themSpeaking ?? false, transcribing: transcribingThem, waited: waited) {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                waited += 0.3
+            }
             guard !Task.isCancelled, running else { return }
             let q = asked.joined(separator: " ")
             asked = []
@@ -720,7 +739,9 @@ final class Session {
 
     private func transcribe(_ speaker: Speaker, _ chunk: Chunk) {
         if muted && speaker == .me { return }  // dropped before whisper, so nothing is transcribed or sent on
+        if speaker == .them { transcribingThem += 1 }
         inflight.append(Task { @MainActor in
+            defer { if speaker == .them { transcribingThem -= 1 } }
             guard let text = try? await whisper.transcribe(encodeWAV(chunk.samples)) else { return }
             let line = Line(start: chunk.start, speaker: speaker, text: text)
             // chunks from the two sources finish out of order, so insert by start time

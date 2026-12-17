@@ -22,7 +22,8 @@ enum Claude {
         data-structure or algorithm problem), concept (a general knowledge question). size is small (one \
         function, under about 30 lines), medium (30 to 100 lines, or 2 to 3 files, or 3 or more requirements) \
         or large (a full machine-coding task of about 45 minutes or more, or several files). confidence is low \
-        only when the text is unclear or incomplete. If kind is build and size is large, do not write the \
+        only when the text is unclear or incomplete. If the question is cut off or unclear, answer its most likely meaning; \
+        never tell the candidate to ask the interviewer to repeat or finish it. If kind is build and size is large, do not write the \
         solution: give Key points (the approach, 4 bullets) and a two-sentence Say it with no code, because a \
         build plan comes next. After that line, reply in exactly two parts, with no preamble. First "**Key points**": 3 to 5 bullets of at most 8 \
         words each. Then "**Say it**": a 20 to 40 second answer in the first person, as 3 to 5 short spoken \
