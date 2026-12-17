@@ -22,6 +22,26 @@ final class ClaudeChatTests: XCTestCase {
         chat.stop()
     }
 
+    /// Foundation reads every pipe through one shared queue, so one chat that was waiting could starve the next.
+    func testAChatThatIsWaitingDoesNotBlockAnotherChat() async throws {
+        let waiting = try chat("sleep 30")  // alive, and never prints anything
+        let busy = try chat(counter, timeout: 3)
+        let reply = try await busy.ask("hello")
+        XCTAssertEqual(reply, "reply 1")
+        waiting.stop()
+        busy.stop()
+    }
+
+    func testSeveralChatsAnswerAtTheSameTime() async throws {
+        let chats = try (0..<4).map { _ in try chat(counter, timeout: 3) }
+        let replies = try await withThrowingTaskGroup(of: String.self) { group in
+            for c in chats { group.addTask { @MainActor in try await c.ask("x") } }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        XCTAssertEqual(replies, ["reply 1", "reply 1", "reply 1", "reply 1"])
+        chats.forEach { $0.stop() }
+    }
+
     func testQuestionsAskedTogetherRunOneAtATime() async throws {
         let chat = try chat(counter)
         async let a = chat.ask("a")

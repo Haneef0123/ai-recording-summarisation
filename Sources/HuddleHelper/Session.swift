@@ -177,6 +177,7 @@ final class Session {
         pendingQuestion = ""
         clearTray()
         retained = [:]
+        lane.stop()
         chat?.stop()
         chat = nil
         chatReady = false
@@ -283,24 +284,73 @@ final class Session {
         if let i = cards.firstIndex(where: { $0.id == id }) { cards[i].planDismissed = true }
     }
 
-    /// Asks for the step-by-step plan of the card shown, or else of the newest card that offers one.
+    /// The task lane: its own Claude process, so spoken questions are still answered while a task is worked out.
+    @ObservationIgnored var lane = TaskLane()
+    private(set) var taskBusy = false
+    private(set) var taskPlan: TaskPlan?
+
+    /// Plans, then solves, the build task of the card shown (or else the newest card that offers one). The plan comes
+    /// back in about 15 s and the solution in about 90 s, each as a card of its own. If either fails, the strip comes back.
     func planBuild() async {
+        guard !taskBusy else { notice = "A task is already being worked on."; return }
         guard let card = [shown].compactMap({ $0 }).filter({ offersPlan($0) }).first ?? cards.last(where: { offersPlan($0) }),
               let task = retained[card.id] else {
             notice = "No build task to plan. Ask about it first, or capture the screens again."
             return
         }
         dismissPlan(card.id)
-        await explain(heard: task.images.isEmpty ? task.question : nil, images: task.images, plan: true, planSource: task.question)
+        taskBusy = true
+        defer { taskBusy = false }
+        let label = task.images.isEmpty ? String(task.question.prefix(60))
+            : task.images.count == 1 ? "From screenshot" : "From \(task.images.count) screenshots"
+        let planID = addTaskCard("Plan \u{00B7} \(label)")
+        func again() { if let i = cards.firstIndex(where: { $0.id == card.id }) { cards[i].planDismissed = false } }
+        do {
+            let raw = try await lane.plan(task: task.images.isEmpty ? task.question : nil, images: task.images)
+            var plan = TaskPlan.parse(raw)
+            taskPlan = plan
+            finishTaskCard(planID, text: plan.planCardText)
+            explanations.append(Explanation(time: Date(), question: "Plan: \(label)", answer: TaskPlan.forNotes(raw)))
+            let solutionID = addTaskCard("Solution \u{00B7} \(label)")
+            do {
+                let solution = try await lane.solve()
+                plan.applySolution(solution)
+                taskPlan = plan
+                finishTaskCard(solutionID, text: plan.solutionCardText)
+                explanations.append(Explanation(time: Date(), question: "Solution: \(label)", answer: TaskPlan.forNotes(solution)))
+            } catch {
+                finishTaskCard(solutionID, text: "Claude failed: \(error.localizedDescription)")
+                again()
+            }
+        } catch {
+            finishTaskCard(planID, text: "Claude failed: \(error.localizedDescription)")
+            again()
+        }
+    }
+
+    private func addTaskCard(_ question: String) -> UUID {
+        var card = AnswerCard(time: Date(), question: question)
+        card.isPlan = true
+        cards.append(card)
+        if cards.count > 10 { cards.removeFirst(cards.count - 10) }
+        wake()
+        return card.id
+    }
+
+    private func finishTaskCard(_ id: UUID, text: String) {
+        guard let i = cards.firstIndex(where: { $0.id == id }) else { return }
+        cards[i].text = text
+        cards[i].loading = false
+        cards[i].seconds = Date().timeIntervalSince(cards[i].time)
+        wake(extra: Double(cards[i].parts.speakSeconds))
     }
 
     /// `heard` is a question the lead asked (auto answer) or one copied from the chat; `images` are screenshots to
-    /// answer; with neither, it is the button, shortcut or typed question. `plan` asks for a build plan instead.
-    func explain(heard: String? = nil, images: [Data] = [], plan: Bool = false, planSource: String = "") async {
+    /// answer; with neither, it is the button, shortcut or typed question.
+    func explain(heard: String? = nil, images: [Data] = []) async {
         guard !explaining else { return }  // shortcut: an auto answer is dropped while another one runs
         let q = images.isEmpty ? (heard ?? question.trimmingCharacters(in: .whitespaces))
             : images.count == 1 ? "From screenshot" : "From \(images.count) screenshots"
-        let label = plan ? "Plan \u{00B7} " + (images.isEmpty ? String(planSource.prefix(60)) : q) : q
         guard heard != nil || !images.isEmpty || !q.isEmpty || !lines.isEmpty else { answer = "Nothing transcribed yet."; return }
         if heard == nil && images.isEmpty { question = "" }
         explaining = true
@@ -311,13 +361,12 @@ final class Session {
         let began = Date()
         // a copied question can be long, so the card shows only the start of it
         let shown = q.count > 300 ? String(q.prefix(300)) + "\u{2026}" : q
-        var card = AnswerCard(time: began, question: plan ? label : (q.isEmpty ? "The last minute of the call" : shown))
-        card.isPlan = plan
+        let card = AnswerCard(time: began, question: q.isEmpty ? "The last minute of the call" : shown)
         cards.append(card)
-        if !plan { retain(card.id, question: q, images: images) }
+        retain(card.id, question: q, images: images)
         if cards.count > 10 { cards.removeFirst(cards.count - 10) }
         wake()
-        await askClaude(q, images: images, plan: plan)
+        await askClaude(q, images: images)
         var readTime = 0.0
         if let i = cards.firstIndex(where: { $0.id == card.id }) {
             cards[i].text = answer
@@ -344,25 +393,37 @@ final class Session {
 
     /// A fast answer (Sonnet) from the running chat, which already knows the call so
     /// far and only gets the new lines. If the chat fails, one slow one-shot call answers instead.
-    private func askClaude(_ q: String, images: [Data], plan: Bool = false) async {
+    private func askClaude(_ q: String, images: [Data]) async {
         let screens = images.count == 1 ? "The attached image is a screenshot" : "The attached images are screenshots, in order (each may overlap the one before),"
-        let ask = plan
-            ? Claude.plan + (images.isEmpty ? "\nTask: \(q)" : "\n" + screens + " of the task.")
-            : !images.isEmpty
+        let ask = !images.isEmpty
             ? screens + " of the window I am looking at during the interview. Answer what is being asked; for a coding task, solve it fully. If they show no question, say so in the first Key points bullet."
             : q.isEmpty ? "Answer the interviewer's most recent question." : "Question: \(q)"
-        do {
-            guard let chat = ensureChat() else { throw ChatError.dead }
+        func send(_ chat: ClaudeChat) async throws -> String {
             let fresh = lines.filter { !sent.contains($0.id) }
             sent.formUnion(fresh.map(\.id))
-            answer = try await chat.ask("New in the call since your last answer:\n\(Notes.transcript(fresh))\n\n\(ask)", images: images)
+            return try await chat.ask("New in the call since your last answer:\n\(Notes.transcript(fresh))\n\n\(ask)", images: images)
+        }
+        do {
+            guard let chat = ensureChat() else { throw ChatError.dead }
+            answer = try await send(chat)
         } catch {
             chat?.stop()  // the next question starts a new process
             chat = nil
             chatReady = false
-            if !images.isEmpty {  // the slower route cannot take a picture
-                answer = "Claude failed: it did not answer in time, and a screenshot cannot use the slower route. Press the button again."
-                explanations.append(Explanation(time: Date(), question: q, answer: answer))
+            if !images.isEmpty {  // the slower route cannot take a picture, so it gets one more try on a fresh process
+                do {
+                    guard let retry = ensureChat() else { throw ChatError.dead }
+                    answer = try await send(retry)
+                } catch {
+                    chat?.stop()
+                    chat = nil
+                    chatReady = false
+                    answer = "Claude failed: \(error.localizedDescription). Press the button again."
+                    explanations.append(Explanation(time: Date(), question: q, answer: answer))
+                    return
+                }
+                explanations.append(Explanation(time: Date(), question: q, answer: AnswerParts.split(answer).body))
+                lastQA = (Date(), q.isEmpty ? "the previous question" : q, answer)
                 return
             }
             notice = "Claude was slow, so this answer took the longer route."

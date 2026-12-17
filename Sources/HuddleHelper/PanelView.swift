@@ -380,6 +380,10 @@ struct PanelView: View {
                         .font(Theme.timestamp).foregroundStyle(Theme.textSecondary)
                 }
             }
+            if card.isPlan {
+                Text("Working on it in the background. Spoken questions are still answered.")
+                    .font(inter(12)).foregroundStyle(Theme.textSecondary)
+            }
         }
         .frame(maxWidth: .infinity)
     }
